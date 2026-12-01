@@ -1,0 +1,64 @@
+{
+  "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
+  "title": "Capitals Quiz",
+  "description": "Name the capital cities of the world from the country and its flag, or match capitals to countries. Free geography quiz in your browser.",
+  "about": "Capitals Quiz is a geography game laid out on an old explorer's map. For every question a paper card is pinned to the table with the country's flag and name, and four luggage tags hang beside it, each carrying a possible capital. Pick the right one before the time bar runs out.\n\nA round has twelve cards and each one gives you twelve seconds. Correct answers score more the faster you are, and a streak of right answers adds extra points. When you miss, the card tells you the right capital so you learn as you play, and the end screen lists the ones to remember.\n\nYou can flip the question around and see the capital first, then choose which country it belongs to. Play the whole world with over 190 countries, or focus on Europe, Asia, Africa, the Americas or Oceania. Wrong answers usually come from the same continent, so you need to really know your map.",
+  "howToPlay": "Read the country on the card and tap the tag with its capital city, or in the reverse mode tap the country that the capital belongs to. You have twelve seconds per card, and faster answers score more points.",
+  "controls": [
+    {
+      "input": "Tap a tag",
+      "action": "Choose an answer"
+    },
+    {
+      "input": "1-4 or A-D",
+      "action": "Answer with the keyboard"
+    },
+    {
+      "input": "Enter / Space",
+      "action": "Next card after answering"
+    },
+    {
+      "input": "Esc / P",
+      "action": "Pause"
+    }
+  ],
+  "tips": [
+    "Distractors come from the same continent, so think about the region.",
+    "Many capitals are not the largest city: think Canberra, Ottawa or Ankara.",
+    "Play one region at a time to learn it before trying the whole world.",
+    "Keep a streak going: it is worth up to 100 extra points per card."
+  ],
+  "faq": [
+    {
+      "question": "Is Capitals Quiz free to play?",
+      "answer": "Yes. Capitals Quiz is free and runs in your browser, with no download or account."
+    },
+    {
+      "question": "How many countries are included?",
+      "answer": "Over 190 countries from every continent. A few countries whose capital is disputed or split between several cities are left out."
+    },
+    {
+      "question": "Can I practise one continent?",
+      "answer": "Yes. Choose Europe, Asia, Africa, the Americas or Oceania in the menu before starting a round."
+    }
+  ],
+  "category": "Educational",
+  "tags": [
+    "geography",
+    "capitals",
+    "quiz",
+    "flags",
+    "educational"
+  ],
+  "author": "PewPlay",
+  "playMode": "SinglePlayer",
+  "orientation": "any",
+  "cover": "cover.jpg",
+  "screenshots": [
+    "screenshots/1.jpg",
+    "screenshots/2.jpg",
+    "screenshots/3.jpg"
+  ],
+  "added": "2026-12-01",
+  "draft": false
+}

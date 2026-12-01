@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Capitals Quiz</title>
+  <link rel="stylesheet" href="style.css">
+  <style>:root { --bg: #2a2118; --accent: #c8963e; }</style>
+</head>
+<body>
+  <main id="game-container">
+    <canvas id="game" aria-label="Capitals Quiz game area"></canvas>
+
+    <div class="topbar">
+      <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause"></button>
+      <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute"></button>
+    </div>
+
+    <!-- Menu / pausa / fine partita -->
+    <div id="overlay" class="overlay">
+      <div class="overlay-content">
+        <h1 id="overlay-title"></h1>
+        <p id="overlay-text"></p>
+        <div id="overlay-choices"></div>
+        <div id="overlay-buttons"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Percorsi SEMPRE relativi: il gioco viene pubblicato in /<nome-repo>/play/ -->
+  <script>window.PP_INFO = {"howToPlay": "Read the country on the card and tap the tag with its capital city, or in the reverse mode tap the country that the capital belongs to. You have twelve seconds per card, and faster answers score more points.", "controls": [{"input": "Tap a tag", "action": "Choose an answer"}, {"input": "1-4 or A-D", "action": "Answer with the keyboard"}, {"input": "Enter / Space", "action": "Next card after answering"}, {"input": "Esc / P", "action": "Pause"}], "tips": ["Distractors come from the same continent, so think about the region.", "Many capitals are not the largest city: think Canberra, Ottawa or Ankara.", "Play one region at a time to learn it before trying the whole world.", "Keep a streak going: it is worth up to 100 extra points per card."]};</script>
+  <script src="kit.js"></script>
+  <script src="art.js"></script>
+  <script src="flags.js"></script>
+  <script src="capitals.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
