@@ -1,266 +1,759 @@
 // ================================================================
-//  CAPITALS QUIZ — PewPlay
-//  @bg #2a2118
-//  @accent #c8963e
-//  @files art.js flags.js capitals.js
-//  @dirs flags
-//  Quiz sulle capitali su una vecchia carta geografica: scheda con la
-//  bandiera appuntata e quattro cartellini da viaggio come risposte.
-//  "Qual è la capitale di…?" oppure "Di quale paese è capitale…?".
+//  Capitals Quiz — PewPlay
+//  Solo quiz on capital cities, or a race between two players on the
+//  same questions (same seed): vs the computer, two players on one
+//  screen (each with their own answer buttons) or online.
+//  Plain script (no modules): works by opening index.html directly.
+//  Copyright (c) 2026 PewPlay · MIT License
 // ================================================================
 (function () {
   'use strict';
-  const { clamp, sfx, store, lerp, rand } = PP;
-  const A = PP.art;
-  const GAME_ID = 'capitals-quiz';
-  const FL = window.FLAGS, CAP = window.CAPITALS;
+
+  // ── what changes between Capitals Quiz and Flag Quiz ──
+  const CFG = {
+    id: 'capitals-quiz',
+    title: 'Capitals Quiz',
+    soloQ: 12, soloTime: 12,
+    // countries in the quiz: drawn flag + known capital
+    pool: window.FlagArt.countries.filter(c => window.CAPITALS[c[2]]).map(c => ({ name: c[0], region: c[1], code: c[2], cap: window.CAPITALS[c[2]] })),
+    sameRegion: 3,
+    // question kind: 'cap' = see the country, pick the capital; 'country' = see the capital, pick the country
+    kind(qid, solo) { return solo ? (soloDir ? 'country' : 'cap') : (qid % 3 === 2 ? 'country' : 'cap'); },
+    flagAnswers: () => false,
+    prompt: k => (k === 'cap' ? 'What is the capital of' : 'Which country has this capital?'),
+    subject: (k, q) => (k === 'cap' ? q.name : q.cap),
+    showFlag: (k, revealed) => k === 'cap' || revealed,
+    label: (k, o) => (k === 'cap' ? o.cap : o.name),
+    explain: q => `${q.cap} is the capital of ${q.name}`,
+    missed: q => `${q.name}: ${q.cap}`,
+    soloKey: () => `best-${region}-${soloDir}`,
+    soloTitle: (c, n) => (c === n ? 'Perfect atlas!' : c >= n * 0.75 ? 'Well travelled!' : 'Keep exploring'),
+  };
+
+  const GAME_ID = CFG.id;
   const REGIONS = ['World', 'Europe', 'Asia', 'Africa', 'Americas', 'Oceania'];
-  const QN = 12, TIME = 12;
-  const SERIF = "Georgia, 'Times New Roman', serif";
+  const LEVELS = ['Easy', 'Normal', 'Hard'];
+  const CPU = [
+    { acc: 0.55, min: 4.2, max: 8.4 },
+    { acc: 0.74, min: 2.8, max: 6.2 },
+    { acc: 0.9, min: 1.7, max: 4.2 },
+  ];
+  const DUEL_TIME = 10, ROUND_Q = 5, WIN_ROUNDS = 2, MAX_ROUNDS = 5, MAX_TB = 3;
+  const REVEAL = 1.7, COUNT_DUEL = 2.6, COUNT_SOLO = 1.2;
+  const ONLINE_EXTRA = 0.6;                       // the host waits a little longer for answers already on the way
+  const HB_EVERY = 2000, WAIT_AFTER = 9000, GIVE_UP_AFTER = 30000;
+  const ALL = CFG.pool;
 
-  let region = 0, dir = 0, frozen = false;
-  let G = null, geo = {}, btns = [];
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(GAME_ID + ':' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(GAME_ID + ':' + k, JSON.stringify(v)); } catch (e) { /* blocked */ } },
+  };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-  function pool() { return region ? CAP.filter(c => c[1] === REGIONS[region]) : CAP; }
-  function newGame() {
-    const p = PP.shuffle(pool().slice());
-    G = { qs: p.slice(0, QN), qi: 0, opts: [], picked: -1, answered: false, time: TIME, score: 0, correct: 0, streak: 0, bestStreak: 0, feedT: 0, missed: [], cardIn: 0, over: false };
-    makeOpts();
+  // ── seeded random: both players build the same questions from the same seed ──
+  function rng(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
   }
-  function makeOpts() {
-    const q = G.qs[G.qi];
-    // distrattori: preferibilmente dallo stesso continente
-    const same = PP.shuffle(CAP.filter(c => c !== q && c[1] === q[1])), other = PP.shuffle(CAP.filter(c => c !== q && c[1] !== q[1]));
-    const opts = [q, ...same.slice(0, 3)]; while (opts.length < 4) opts.push(other.pop());
-    G.opts = PP.shuffle(opts); G.picked = -1; G.answered = false; G.time = TIME; G.cardIn = 0; G.feedT = 0;
-    G.tilt = rand(-0.035, 0.035); G.tagTilt = [0, 1, 2, 3].map(() => rand(-0.03, 0.03));
+  function shuffle(arr, r) {
+    for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); const t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
+    return arr;
   }
-  function prep() { newGame(); }
-  function start() { prep(); store.set('played', store.get('played', 0) + 1); }
+  const newSeed = () => (Math.random() * 4294967296) >>> 0;
 
-  function answer(i) {
-    if (G.answered || G.over) return;
-    G.answered = true; G.picked = i; G.feedT = 0;
-    const q = G.qs[G.qi], ok = i >= 0 && G.opts[i] === q;
-    if (ok) {
-      G.correct++; G.streak++; G.bestStreak = Math.max(G.bestStreak, G.streak);
-      const pts = 100 + Math.round(G.time / TIME * 100) + Math.min(5, G.streak - 1) * 20; G.score += pts; G.lastPts = pts;
-      sfx.tone(660, 0.1, 'triangle', 0.12); sfx.tone(990, 0.15, 'triangle', 0.1);
-    } else { G.streak = 0; G.missed.push(q); G.lastPts = 0; sfx.tone(180, 0.3, 'sawtooth', 0.08); }
+  // ── DOM ──
+  const $ = id => document.getElementById(id);
+  const playEl = $('play'), hudEl = $('hud'), stageEl = $('stage');
+  const timerFill = $('timer-fill'), promptEl = $('prompt'), flagEl = $('flagbox'), subjectEl = $('subject'), noteEl = $('note');
+  const bannerEl = $('banner'), bannerSmall = $('banner-small'), bannerBig = $('banner-big');
+  const pads = [$('pad0'), $('pad1')];
+  const overlay = $('overlay'), ovTitle = $('ov-title'), ovText = $('ov-text'), ovPrimary = $('ov-primary'), ovSecondary = $('ov-secondary');
+  const startEl = $('start'), recordEl = $('record');
+  const btnPause = $('btn-pause'), btnSound = $('btn-sound'), btnRegion = $('btn-region');
+  const lvBtns = Array.from(document.querySelectorAll('.seg-lv'));
+  const dirBtns = Array.from(document.querySelectorAll('.seg-dir'));
+
+  // ── settings ──
+  let level = clamp(store.get('level', 1), 0, 2);
+  let region = clamp(store.get('region', 0), 0, REGIONS.length - 1);
+  let soloDir = clamp(store.get('dir', 0), 0, 1);
+  let soundOn = store.get('sound', true);
+
+  // ── state ──
+  let mode = 'solo';             // solo | cpu | duo | online
+  let state = 'menu';            // menu | playing | paused | over
+  let G = null;                  // the match (on the host / local device it is the referee)
+  let ovActions = {};
+  let room = null, net = null;   // online
+  let shownQ = -1, shownPhase = '', shownKey = '';
+
+  // ── audio (made in code) ──
+  let ac = null;
+  function audio() {
+    if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { ac = null; } }
+    if (ac && ac.state === 'suspended') ac.resume().catch(() => {});
   }
-  function next() {
-    G.qi++;
-    if (G.qi >= G.qs.length) return finish();
-    makeOpts();
+  function tone(f, dur, type, vol, delay) {
+    if (!soundOn || !ac) return;
+    const t = ac.currentTime + (delay || 0);
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol || 0.1, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + 0.05);
+  }
+  const sfx = {
+    click() { tone(620, 0.05, 'triangle', 0.06); },
+    right() { tone(660, 0.1, 'triangle', 0.12); tone(990, 0.16, 'triangle', 0.1, 0.07); },
+    wrong() { tone(196, 0.26, 'sawtooth', 0.06); },
+    rival() { tone(440, 0.12, 'square', 0.04); },
+    tick() { tone(880, 0.05, 'sine', 0.05); },
+    go() { tone(1046, 0.18, 'triangle', 0.1); },
+    win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.3, 'triangle', 0.11, i * 0.09)); },
+    lose() { [392, 330, 262].forEach((f, i) => tone(f, 0.32, 'triangle', 0.08, i * 0.11)); },
+  };
+
+  // ── questions ──
+  function poolFor(solo) { return solo && region ? ALL.filter(c => c.region === REGIONS[region]) : ALL; }
+  function makeDeck(seed, solo) { return shuffle(poolFor(solo).slice(), rng(seed)); }
+  function question(qid) {
+    const solo = G.solo, q = G.deck[qid % G.deck.length], r = rng((G.seed ^ Math.imul(qid + 1, 0x9E3779B1)) >>> 0);
+    const same = shuffle(ALL.filter(c => c !== q && c.region === q.region), r);
+    const other = shuffle(ALL.filter(c => c.region !== q.region), r);
+    const opts = [q].concat(same.slice(0, CFG.sameRegion));
+    for (let i = 0; opts.length < 4; i++) opts.push(other[i]);
+    return { q, opts: shuffle(opts, r), kind: CFG.kind(qid, solo), right: -1 };
+  }
+  function current() {
+    if (!G || G.qid < 0) return null;
+    if (!G.Q || G.Q.id !== G.qid) { G.Q = question(G.qid); G.Q.id = G.qid; G.Q.right = G.Q.opts.indexOf(G.Q.q); }
+    return G.Q;
+  }
+
+  // ── the match (referee) ──
+  function newMatch(seed) {
+    const solo = mode === 'solo';
+    G = {
+      seed, solo, deck: null, qid: -1, Q: null, round: 1, qn: 0, phase: 'count', t: 0, dur: solo ? COUNT_SOLO : COUNT_DUEL,
+      pts: [0, 0], wins: [0, 0], tot: [0, 0], ans: [null, null], lock: [false, false], winner: -1, gain: 0, tb: 0, mw: -1,
+      score: 0, streak: 0, bestStreak: 0, correct: 0, missed: [], cpuAt: 0, pend: null, lastTick: 0,
+    };
+    G.deck = makeDeck(seed, solo);
+    G.total = solo ? Math.min(CFG.soloQ, G.deck.length) : ROUND_Q;
+    shownQ = -1; shownPhase = '';
+  }
+  function qTime() { return G.solo ? CFG.soloTime : DUEL_TIME; }
+  function nextQuestion() {
+    G.qid++; G.qn++;
+    G.phase = 'q'; G.t = 0; G.dur = qTime() + (mode === 'online' ? ONLINE_EXTRA : 0);
+    G.ans = [null, null]; G.lock = [false, false]; G.winner = -1; G.gain = 0; G.pend = null; G.lastTick = 0;
+    current();
+    if (mode === 'cpu') {
+      const c = CPU[level];
+      G.cpuAt = c.min + Math.random() * (c.max - c.min);
+      G.cpuOk = Math.random() < c.acc;
+    }
+    changed();
+  }
+  function reveal() { G.phase = 'reveal'; G.t = 0; G.dur = REVEAL; G.pend = null; changed(); }
+  // an answer reaches the referee. t = milliseconds since that player saw the question
+  function answer(slot, i, t) {
+    if (!G || G.phase !== 'q' || G.lock[slot] || G.ans[slot] && G.ans[slot].ok) return;
+    const Q = current(), ok = i === Q.right;
+    t = clamp(Number(t) || 0, 0, qTime() * 1000);
+    G.ans[slot] = { i, ok, t };
+    if (G.solo) {
+      if (ok) {
+        G.correct++; G.streak++; G.bestStreak = Math.max(G.bestStreak, G.streak);
+        G.gain = 100 + Math.round((1 - t / (qTime() * 1000)) * 100) + Math.min(5, G.streak - 1) * 20;
+        G.score += G.gain; G.winner = 0; sfx.right();
+      } else { G.streak = 0; G.missed.push(Q.q); G.gain = 0; sfx.wrong(); }
+      G.lock[0] = true;
+      reveal();
+      return;
+    }
+    if (!ok) {
+      G.lock[slot] = true;
+      if (isMine(slot)) sfx.wrong(); else sfx.rival();
+      if (G.lock[0] && G.lock[1]) { reveal(); return; }
+      changed();
+      return;
+    }
+    // right answer: in the online match the host waits a moment, in case the rival answered first on their screen
+    if (mode === 'online') {
+      const other = 1 - slot;
+      if (G.pend && G.pend.slot === other && G.pend.t <= t) { G.lock[slot] = true; changed(); return; }
+      if (slot === 0) { G.pend = { slot, t, at: performance.now() }; changed(); return; }
+      G.pend = null;
+    }
+    award(slot, t);
+  }
+  function award(slot, t) {
+    G.winner = slot;
+    G.gain = 50 + Math.round(50 * clamp(1 - t / (qTime() * 1000), 0, 1));
+    G.pts[slot] += G.gain;
+    if (isMine(slot) || mode === 'duo') sfx.right(); else sfx.rival();
+    reveal();
+  }
+  function endRound() {
+    const [a, b] = G.pts;
+    if (a === b && G.tb < MAX_TB) { G.tb++; G.total++; nextQuestion(); return; }
+    G.tot[0] += a; G.tot[1] += b;
+    if (a !== b) G.wins[a > b ? 0 : 1]++;
+    const done = G.wins[0] >= WIN_ROUNDS || G.wins[1] >= WIN_ROUNDS || G.round >= MAX_ROUNDS;
+    if (done) {
+      G.mw = G.wins[0] !== G.wins[1] ? (G.wins[0] > G.wins[1] ? 0 : 1) : G.tot[0] !== G.tot[1] ? (G.tot[0] > G.tot[1] ? 0 : 1) : 2;
+      G.phase = 'over'; changed(); finish(); return;
+    }
+    G.lastRound = a === b ? -1 : a > b ? 0 : 1;
+    G.round++; G.qn = 0; G.total = ROUND_Q; G.tb = 0; G.pts = [0, 0];
+    G.phase = 'count'; G.t = 0; G.dur = COUNT_DUEL; changed();
+  }
+  function step(dt) {
+    if (!G || G.phase === 'over') return;
+    G.t += dt;
+    if (G.phase === 'count') {
+      const k = Math.ceil(G.dur - G.t);
+      if (k !== G.lastTick && k > 0 && k <= 3) { G.lastTick = k; if (!G.solo) sfx.tick(); }
+      if (G.t >= G.dur) { if (!G.solo) sfx.go(); nextQuestion(); }
+    } else if (G.phase === 'q') {
+      if (G.pend && performance.now() - G.pend.at >= grace()) { const p = G.pend; G.pend = null; award(p.slot, p.t); return; }
+      if (mode === 'cpu' && !G.lock[1] && !G.ans[1] && G.t >= G.cpuAt) {
+        const Q = current();
+        let i = Q.right;
+        if (!G.cpuOk) { const wrong = [0, 1, 2, 3].filter(k => k !== Q.right); i = wrong[Math.floor(Math.random() * 3)]; }
+        answer(1, i, G.t * 1000);
+        if (G.phase !== 'q') return;
+      }
+      if (G.t >= G.dur) {
+        if (G.pend) { const p = G.pend; G.pend = null; award(p.slot, p.t); return; }
+        if (G.solo) { G.streak = 0; G.missed.push(current().q); G.gain = 0; sfx.wrong(); }
+        reveal();
+      }
+    } else if (G.phase === 'reveal') {
+      if (G.t >= G.dur) {
+        if (G.qn >= G.total) { if (G.solo) { G.phase = 'over'; finish(); } else endRound(); }
+        else nextQuestion();
+      }
+    }
+  }
+  function grace() { return net ? clamp(net.rtt / 2 + 150, 150, 700) : 0; }
+  function changed() { if (mode === 'online' && net && net.host) hostSend(); }
+
+  // ── who is who on this screen ──
+  function me() { return mode === 'online' && net && !net.host ? 1 : 0; }
+  function isMine(slot) { return mode === 'solo' || (mode === 'duo' ? true : slot === me()); }
+  function names() {
+    if (mode === 'cpu') return ['You', 'CPU'];
+    if (mode === 'duo') return ['Player 1', 'Player 2'];
+    if (mode === 'online') return me() === 0 ? ['You', 'Rival'] : ['Rival', 'You'];
+    return ['You', ''];
+  }
+  // display order: "You" always first and teal; in 2 players Player 1 first
+  function order() { return me() === 1 ? [1, 0] : [0, 1]; }
+
+  // ── drawing the question ──
+  const KEYS_SOLO = ['1', '2', '3', '4'], KEYS_P1 = ['1', '2', '3', '4'], KEYS_P2 = ['7', '8', '9', '0'];
+  function buildQuestion() {
+    const Q = current();
+    if (!Q) return;
+    const fa = CFG.flagAnswers(Q.kind);
+    playEl.classList.toggle('flagans', fa);
+    promptEl.textContent = CFG.prompt(Q.kind);
+    subjectEl.textContent = CFG.subject(Q.kind, Q.q);
+    shownKey = '';
+    const slots = mode === 'duo' ? [0, 1] : [me()];
+    pads.forEach(p => { p.innerHTML = ''; });
+    slots.forEach((slot, k) => {
+      const pad = mode === 'duo' ? pads[slot] : pads[0];
+      pad.style.setProperty('--c', slot === 0 || mode !== 'duo' ? 'var(--p1)' : 'var(--p2)');
+      if (mode === 'duo') {
+        const h = document.createElement('div');
+        h.className = 'pad-head'; h.innerHTML = slot === 0 ? '<span>Player 1<span class="keys"> · keys 1–4</span></span>' : '<span>Player 2<span class="keys"> · keys 7–0</span></span>';
+        pad.appendChild(h);
+      }
+      const grid = document.createElement('div');
+      grid.className = 'pad-grid';
+      const keys = mode === 'duo' ? (slot === 0 ? KEYS_P1 : KEYS_P2) : KEYS_SOLO;
+      Q.opts.forEach((o, i) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'ans'; b.tabIndex = -1;
+        b.dataset.slot = slot; b.dataset.i = i;
+        b.setAttribute('aria-label', (fa ? 'Flag of ' + o.name : CFG.label(Q.kind, o)) + ' (key ' + keys[i] + ')');
+        b.innerHTML = `<span class="key">${keys[i]}</span>` + (fa ? `<span class="fl">${window.FlagArt.svg(o.code)}</span><span class="label"></span>` : `<span class="label"></span>`);
+        if (!fa) b.querySelector('.label').textContent = CFG.label(Q.kind, o);
+        grid.appendChild(b);
+      });
+      pad.appendChild(grid);
+      void k;
+    });
+    drawFlag(false);
+  }
+  function drawFlag(revealed) {
+    const Q = current();
+    if (!Q || CFG.flagAnswers(Q.kind)) { flagEl.innerHTML = ''; return; }
+    if (CFG.showFlag(Q.kind, revealed)) flagEl.innerHTML = window.FlagArt.svg(Q.q.code);
+    else flagEl.innerHTML = '<div class="mystery" aria-hidden="true">?</div>';
+    flagEl.dataset.rev = revealed ? '1' : '0';
+  }
+  const qinfoEl = $('qinfo'), pingEl = $('ping');
+  function hud() {
+    if (!G) { hudEl.innerHTML = ''; return; }
+    let key;
+    const info = mode === 'solo' ? `Card ${Math.max(1, G.qn)} of ${G.total} · ${REGIONS[region]}`
+      : G.qn > ROUND_Q ? `Round ${G.round} · tiebreak` : `Round ${G.round} · question ${Math.max(1, G.qn)} of ${ROUND_Q}`;
+    if (qinfoEl.textContent !== info) qinfoEl.textContent = info;
+    const ping = mode === 'online' && net ? pingText() : '';
+    if (pingEl.textContent !== ping) { pingEl.textContent = ping; pingEl.className = ping ? pingClass() : ''; }
+    if (mode === 'solo') {
+      key = `s|${G.score}|${G.streak}`;
+      if (key === hudEl.dataset.k) return;
+      hudEl.innerHTML = `<div class="hud-score"><div class="hud-big">${G.score} <span class="hud-small">points</span></div><div class="hud-small"></div></div>`;
+      hudEl.querySelector('.hud-score > .hud-small').textContent = G.streak > 1 ? `×${G.streak} streak` : 'Fast answers score more';
+    } else {
+      const nm = names(), sh = shortNames(), ord = order();
+      key = `d|${G.pts}|${G.wins}`;
+      if (key === hudEl.dataset.k) return;
+      hudEl.innerHTML = '';
+      ord.forEach((slot, k) => {
+        const c = document.createElement('div');
+        c.className = 'chip';
+        c.style.setProperty('--c', k === 0 ? 'var(--p1)' : 'var(--p2)');
+        c.innerHTML = '<span class="chip-name"><span class="long"></span><span class="short"></span></span><span class="dots"></span><span class="chip-pts"></span>';
+        c.querySelector('.long').textContent = nm[slot];
+        c.querySelector('.short').textContent = sh[slot];
+        c.querySelector('.dots').innerHTML = Array.from({ length: WIN_ROUNDS }, (_, j) => `<i class="${j < G.wins[slot] ? 'on' : ''}"></i>`).join('');
+        c.querySelector('.dots').setAttribute('aria-label', G.wins[slot] + ' rounds won');
+        c.querySelector('.chip-pts').textContent = G.pts[slot];
+        hudEl.appendChild(c);
+      });
+    }
+    hudEl.dataset.k = key;
+  }
+  function shortNames() { return mode === 'duo' ? ['P1', 'P2'] : names(); }
+  function render() {
+    if (!G || state === 'menu') return;
+    hud();
+    if (G.phase === 'count' || (G.qid < 0 && G.phase !== 'over')) {
+      bannerEl.classList.remove('hidden');
+      const k = Math.max(1, Math.ceil(G.dur - G.t));
+      if (G.solo) { bannerSmall.textContent = REGIONS[region]; bannerBig.textContent = 'Ready?'; }
+      else if (G.phase !== 'count') { bannerSmall.textContent = 'Online'; bannerBig.textContent = 'Get ready'; }
+      else {
+        bannerSmall.textContent = G.round === 1 ? 'Round 1' : (G.lastRound === -1 ? 'Draw · ' : `${names()[G.lastRound]} took round ${G.round - 1} · `) + `Round ${G.round}`;
+        bannerBig.textContent = String(k);
+      }
+      timerFill.style.transform = 'scaleX(1)';
+      return;
+    }
+    bannerEl.classList.add('hidden');
+    if (shownQ !== G.qid) { shownQ = G.qid; buildQuestion(); }
+    const Q = current();
+    if (!Q) return;
+    const revealed = G.phase === 'reveal' || G.phase === 'over';
+    if (revealed !== (flagEl.dataset.rev === '1')) drawFlag(revealed);
+    // timer
+    const T = qTime(), left = G.phase === 'q' ? clamp(T - G.t, 0, T) : 0;
+    timerFill.style.transform = `scaleX(${(left / T).toFixed(3)})`;
+    timerFill.classList.toggle('low', left < 3);
+    // buttons
+    const key = `${G.phase}|${JSON.stringify(G.ans)}|${G.lock}|${G.winner}|${!!G.pend}`;
+    if (key !== shownKey) {
+      shownKey = key;
+      const fa = CFG.flagAnswers(Q.kind);
+      const nm = names();
+      document.querySelectorAll('.ans').forEach(b => {
+        const slot = Number(b.dataset.slot), i = Number(b.dataset.i), a = G.ans[slot];
+        const mine = a && a.i === i;
+        b.classList.toggle('right', revealed && i === Q.right);
+        b.classList.toggle('wrong', !!mine && !a.ok);
+        b.classList.toggle('picked', !!mine && a.ok && !revealed);
+        b.classList.toggle('dim', revealed && i !== Q.right && !mine);
+        if (fa) b.querySelector('.label').textContent = revealed && (i === Q.right || mine) ? Q.opts[i].name : '';
+        let m = b.querySelector('.mark');
+        // in the 1-screen duels show where the rival answered
+        const other = mode === 'cpu' || mode === 'online' ? 1 - me() : -1;
+        const show = other >= 0 && G.ans[other] && G.ans[other].i === i && (revealed || !G.ans[other].ok);
+        if (show) {
+          if (!m) { m = document.createElement('span'); m.className = 'mark'; b.appendChild(m); }
+          m.textContent = nm[other]; m.style.setProperty('--c', 'var(--p2)');
+        } else if (m) m.remove();
+      });
+      pads.forEach((p, s) => p.classList.toggle('locked', mode === 'duo' ? G.lock[s] : G.lock[me()] || revealed));
+      // what happened
+      noteEl.className = 'note';
+      if (G.phase === 'q') {
+        const mySlot = me();
+        if (mode !== 'duo' && mode !== 'solo' && G.ans[mySlot] && !G.ans[mySlot].ok) { noteEl.textContent = 'Wrong — locked for this question'; noteEl.classList.add('bad'); }
+        else if (mode === 'duo' && (G.lock[0] || G.lock[1])) { noteEl.textContent = `${nm[G.lock[0] ? 0 : 1]} is locked out`; }
+        else if (G.pend || (mode !== 'duo' && G.ans[mySlot] && G.ans[mySlot].ok)) noteEl.textContent = 'Checking…';
+        else noteEl.textContent = '';
+      } else if (revealed) {
+        if (G.solo) {
+          if (G.winner === 0) { noteEl.textContent = `Right! +${G.gain}`; noteEl.classList.add('ok'); }
+          else { noteEl.textContent = (G.ans[0] ? '' : "Time's up! ") + CFG.explain(Q.q); noteEl.classList.add('bad'); }
+        } else if (G.winner >= 0) {
+          noteEl.textContent = `${nm[G.winner]} +${G.gain} · ${CFG.explain(Q.q)}`;
+          noteEl.classList.add(mode === 'duo' || isMine(G.winner) ? 'ok' : 'bad');
+        } else noteEl.textContent = `No points · ${CFG.explain(Q.q)}`;
+      }
+    }
+  }
+
+  // ── input ──
+  function press(slot, i) {
+    if (state !== 'playing' || !G || G.phase !== 'q' || G.t >= qTime()) return;
+    if (mode === 'online' && net && !net.host) { guestAnswer(i); return; }
+    answer(slot, i, (G.t) * 1000);
+  }
+  // each answer button reacts on its own pointer: two fingers on two buttons work together
+  document.addEventListener('pointerdown', e => {
+    const b = e.target.closest && e.target.closest('.ans');
+    if (!b) return;
+    e.preventDefault();
+    audio();
+    const slot = Number(b.dataset.slot);
+    press(slot, Number(b.dataset.i));
+  });
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.ans'); if (b) b.blur(); });
+
+  document.addEventListener('keydown', e => {
+    if (document.querySelector('.ppl')) return;      // online lobby open
+    const onButton = e.target && e.target.tagName === 'BUTTON';
+    if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
+      e.preventDefault();
+      if (state === 'playing') pause(); else if (state === 'paused') resume();
+      return;
+    }
+    if (!startEl.classList.contains('hidden')) return;
+    if (!overlay.classList.contains('hidden')) {
+      if ((e.code === 'Enter' || e.code === 'Space') && !onButton) { e.preventDefault(); if (ovActions.primary) ovActions.primary(); }
+      return;
+    }
+    if (state !== 'playing') return;
+    if (e.code === 'Space' || e.code === 'Enter' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (onButton) e.target.blur();
+    if (e.repeat) return;
+    audio();
+    const d = e.code.match(/^(?:Digit|Numpad)(\d)$/);
+    const n = d ? Number(d[1]) : -1;
+    if (mode === 'duo') {
+      const p1 = n >= 1 && n <= 4 ? n - 1 : ['KeyQ', 'KeyW', 'KeyE', 'KeyR'].indexOf(e.code);
+      const p2 = n >= 7 && n <= 9 ? n - 7 : n === 0 ? 3 : ['KeyU', 'KeyI', 'KeyO', 'KeyP'].indexOf(e.code);
+      if (p1 >= 0) press(0, p1);
+      else if (p2 >= 0) press(1, p2);
+      return;
+    }
+    let i = n >= 1 && n <= 4 ? n - 1 : ['KeyA', 'KeyB', 'KeyC', 'KeyD'].indexOf(e.code);
+    if (i >= 0) press(me(), i);
+    else if ((e.code === 'Enter' || e.code === 'Space') && G && G.solo && G.phase === 'reveal') G.t = G.dur;
+  });
+
+  // ── online ──
+  function startOnline(r) {
+    room = r;
+    mode = 'online';
+    net = {
+      host: r.isHost, seq: 0, lastN: 0, again: new Set(), rtt: 0, direct: !!r.direct,
+      lastSeen: performance.now(), waiting: false, hbAt: 0, hbN: 0, peerTs: 0, peerTsAt: 0,
+    };
+    G = null;
+    if (net.host) {
+      r.markPlaying();
+      newMatch(newSeed());
+    } else {
+      newMatch(0); G.qid = -1; G.phase = 'wait';
+    }
+    const onHb = m => {
+      if (!net || !m || typeof m.ts !== 'number') return;
+      heard();
+      net.peerTs = m.ts; net.peerTsAt = performance.now();
+      if (typeof m.echo === 'number' && m.echo > 0) { const s = performance.now() - m.echo - (m.held || 0); if (s >= 0 && s < 10000) net.rtt = net.rtt ? net.rtt * 0.7 + s * 0.3 : s; }
+    };
+    const onAnswer = d => {
+      if (!net || !net.host || !d) return;
+      heard();
+      if (d.q === G.qid && Number.isInteger(d.i) && d.i >= 0 && d.i < 4) answer(1, d.i, d.t);
+    };
+    r.on('state', s => { if (net && !net.host && s) guestState(s); });
+    r.on('players-data', all => { for (const uid in all) if (uid !== r.uid && all[uid] && all[uid].hb) onHb(all[uid].hb); });
+    r.on('direct-message', m => {
+      if (!net || !m) return;
+      if (m.k === 's' && !net.host) guestState(m.s);
+      else if (m.k === 'a') onAnswer(m.d);
+      else if (m.k === 'hb') onHb(m);
+    });
+    r.on('direct', open => { if (net) net.direct = open; });
+    r.on('event', e => {
+      if (!net) return;
+      if (e.type === 'a' && !e.mine) onAnswer(e.d);
+      if (e.type === 'again') {
+        if (!e.mine) heard();
+        if (net.host) {
+          net.again.add(e.from);
+          if (net.again.size >= 2) { net.again.clear(); newMatch(newSeed()); state = 'playing'; hideOverlay(); showPlay(); hostSend(); }
+        }
+      }
+    });
+    r.on('player-left', () => leftAlone('Your rival left the match.'));
+    r.on('closed', ev => { if (ev && ev.reason !== 'left') leftAlone('The match was closed.'); });
+    state = 'playing';
+    hideOverlay();
+    showPlay();
+    if (net.host) hostSend();
+    sendHb();
+  }
+  function hostSend() {
+    if (!net || !room || !G) return;
+    net.seq++;
+    const s = {
+      n: net.seq, seed: G.seed, qid: G.qid, round: G.round, qn: G.qn, total: G.total, tb: G.tb, ph: G.phase,
+      left: Math.round(Math.max(0, G.dur - G.t) * 1000), dur: Math.round(G.dur * 1000),
+      pts: G.pts, wins: G.wins, tot: G.tot, lock: G.lock, win: G.winner, gain: G.gain, mw: G.mw, lr: G.lastRound === undefined ? -1 : G.lastRound,
+      ans: G.ans.map(a => (a ? [a.i, a.ok ? 1 : 0] : null)), pend: G.pend ? 1 : 0,
+    };
+    if (!room.sendDirect({ k: 's', s }, { reliable: true })) room.replaceState(s).catch(() => {});
+    else if (net.seq % 8 === 0) room.replaceState(s).catch(() => {});
+  }
+  function guestState(s) {
+    if (!net || !s || typeof s.n !== 'number' || s.n <= net.lastN) return;
+    net.lastN = s.n;
+    heard();
+    const fresh = !G || G.seed !== s.seed;
+    if (fresh) { newMatch(s.seed); }
+    const newQ = s.qid !== G.qid;
+    const myAns = G.ans[1];
+    G.qid = s.qid; G.round = s.round; G.qn = s.qn; G.total = s.total; G.tb = s.tb;
+    G.pts = s.pts; G.wins = s.wins; G.tot = s.tot; G.winner = s.win; G.gain = s.gain; G.mw = s.mw; G.lastRound = s.lr;
+    G.lock = s.lock.slice(); G.pend = s.pend ? { slot: 0 } : null;
+    G.ans = s.ans.map(a => (a ? { i: a[0], ok: !!a[1] } : null));
+    // my answer may still be on its way: keep showing it
+    if (!newQ && myAns && !G.ans[1] && s.ph === 'q') { G.ans[1] = myAns; if (!myAns.ok) G.lock[1] = true; }
+    const prevPhase = G.phase;
+    G.phase = s.ph;
+    G.dur = s.dur / 1000;
+    const lat = net.rtt / 2000;
+    if (s.ph === 'q') { if (newQ) G.t = 0; }      // my clock starts when I see the question
+    else G.t = Math.max(0, G.dur - s.left / 1000 + lat);
+    if (s.ph !== prevPhase || newQ) {
+      if (s.ph === 'reveal' && G.winner >= 0) { if (G.winner === 1) sfx.right(); else sfx.rival(); }
+      if (s.ph === 'q' && prevPhase === 'count') sfx.go();
+    }
+    if (s.ph === 'over') { if (state !== 'over') finish(); return; }
+    if (state === 'over' && s.ph !== 'over') { state = 'playing'; hideOverlay(); showPlay(); }
+  }
+  function guestAnswer(i) {
+    if (!G || G.phase !== 'q' || G.lock[1] || G.ans[1] || G.t >= qTime()) return;
+    const Q = current(), ok = i === Q.right, t = Math.round(G.t * 1000);
+    G.ans[1] = { i, ok, t };
+    if (!ok) { G.lock[1] = true; sfx.wrong(); }
+    const d = { q: G.qid, i, t };
+    if (!room.sendDirect({ k: 'a', d }, { reliable: true })) room.send('a', d).catch(() => {});
+  }
+  function sendHb() {
+    if (!net || !room) return;
+    const now = performance.now();
+    net.hbAt = now;
+    const m = { k: 'hb', ts: now, echo: net.peerTs, held: net.peerTs ? now - net.peerTsAt : 0 };
+    if (!room.sendDirect(m)) { net.hbN++; room.setMine({ hb: { ts: m.ts, echo: m.echo, held: Math.round(m.held), n: net.hbN } }).catch(() => {}); }
+  }
+  function pingText() { return net.rtt ? `Ping ${Math.round(net.rtt)} ms · ${net.direct ? 'direct' : 'relay'}` : (net.direct ? 'direct' : 'relay'); }
+  function pingClass() { return !net.rtt ? '' : net.rtt <= 100 ? 'ping-good' : net.rtt <= 200 ? 'ping-mid' : 'ping-bad'; }
+  function heard() {
+    if (!net) return;
+    net.lastSeen = performance.now();
+    if (net.waiting) {
+      net.waiting = false;
+      if (net.resume) net.resume(); else hideOverlay();
+      net.resume = null;
+    }
+  }
+  function watchdog() {
+    const now = performance.now();
+    if (now - net.hbAt > HB_EVERY) sendHb();
+    const silent = now - net.lastSeen;
+    if (silent > GIVE_UP_AFTER) { leftAlone('Your rival lost the connection or closed the game.'); return; }
+    if (silent > WAIT_AFTER && !net.waiting) {
+      net.waiting = true;
+      const wasOpen = !overlay.classList.contains('hidden');
+      const saved = wasOpen ? { t: ovTitle.textContent, x: ovText.textContent, a: ovActions, p: ovPrimary.textContent, s: ovSecondary.textContent } : null;
+      net.resume = saved ? () => showActions(saved.t, saved.x, saved.p, saved.a.primary, saved.s, saved.a.secondary) : () => { if (state === 'paused') state = 'playing'; hideOverlay(); };
+      showActions('Connection', 'Waiting for your rival…\nThe match ends if they do not come back.', 'Leave match', () => { leaveOnline(); openMenu(); }, null, null);
+    }
+  }
+  function leftAlone(msg) {
+    if (!net) return;
+    leaveOnline();
+    state = 'over';
+    showActions('Match over', msg, 'Main menu', openMenu, null, null);
+  }
+  function leaveOnline() {
+    const r = room;
+    net = null; room = null;
+    if (r) r.leave().catch(() => {});
+  }
+
+  // ── flow ──
+  function showPlay() {
+    playEl.classList.remove('hidden');
+    playEl.classList.toggle('duo', mode === 'duo');
+    shownQ = -1; shownKey = ''; hudEl.dataset.k = '';
+    pads.forEach(p => { p.innerHTML = ''; });
+    promptEl.textContent = ''; subjectEl.textContent = ''; noteEl.textContent = ''; flagEl.innerHTML = '';
+  }
+  function startLocal(m) {
+    leaveOnline();
+    mode = m;
+    newMatch(newSeed());
+    if (m === 'solo') store.set('played', store.get('played', 0) + 1);
+    state = 'playing';
+    hideOverlay();
+    showPlay();
   }
   function finish() {
-    G.over = true;
-    const k = `best${region}${dir}`, best = store.get(k, 0), rec = G.score > best; if (rec) store.set(k, G.score);
-    if (G.correct === G.qs.length) store.set('perfect', store.get('perfect', 0) + 1);
-    G.correct >= G.qs.length * 0.7 ? sfx.win() : sfx.lose();
-    PP.game.overDelay = 200;
-    const miss = G.missed.slice(0, 4).map(c => `${c[0]}: ${c[3]}`).join(' · ');
-    PP.result({ title: G.correct === G.qs.length ? 'Perfect atlas!' : G.correct >= 9 ? 'Well travelled!' : 'Keep exploring', score: G.score, label: 'points', record: rec && best > 0, best: Math.max(best, G.score),
-      stats: [{ label: 'Correct', value: `${G.correct}/${G.qs.length}` }, { label: 'Best streak', value: G.bestStreak }], text: miss ? `To remember: ${miss}` : '' });
+    state = 'over';
+    if (G.solo) {
+      const k = CFG.soloKey(), best = store.get(k, 0), rec = G.score > best;
+      if (rec) store.set(k, G.score);
+      if (G.correct === G.total) store.set('perfect', store.get('perfect', 0) + 1);
+      if (G.correct >= G.total * 0.7) sfx.win(); else sfx.lose();
+      const miss = G.missed.slice(0, 4).map(CFG.missed).join('\n');
+      const text = `${G.score} points · ${G.correct}/${G.total} right · best streak ${G.bestStreak}\n` +
+        (rec && best > 0 ? 'New best score!' : `Best: ${Math.max(best, G.score)}`) + (miss ? `\nTo remember:\n${miss}` : '');
+      showActions(CFG.soloTitle(G.correct, G.total), text, 'Play again', () => startLocal('solo'), 'Main menu', openMenu);
+      return;
+    }
+    const nm = names(), w = G.mw;
+    let title;
+    if (w === 2) title = 'Draw!';
+    else if (mode === 'duo') title = nm[w] + ' wins!';
+    else title = isMine(w) ? 'You win!' : mode === 'cpu' ? 'The computer wins' : 'Your rival wins';
+    const ord = order();
+    let text = `Rounds ${G.wins[ord[0]]}–${G.wins[ord[1]]} · points ${G.tot[ord[0]]}–${G.tot[ord[1]]}`;
+    if (mode === 'cpu') {
+      const st = store.get('stats-' + level, { w: 0, l: 0 });
+      if (w === 0) st.w++; else if (w === 1) st.l++;
+      store.set('stats-' + level, st);
+      text += `\n${LEVELS[level]}: ${st.w} wins · ${st.l} losses`;
+    }
+    if (w === 2 || mode === 'duo' || isMine(w)) sfx.win(); else sfx.lose();
+    if (mode === 'online') {
+      showActions(title, text, 'Rematch', () => {
+        if (!room) return;
+        room.send('again', null).catch(() => {});
+        ovText.textContent = 'Waiting for your rival…';
+      }, 'Leave', () => { leaveOnline(); openMenu(); });
+    } else showActions(title, text, 'Play again', () => startLocal(mode), 'Main menu', openMenu);
   }
-
-  function update(dt) {
-    if (!G || frozen || G.over) return;
-    G.cardIn = Math.min(1, G.cardIn + dt * 3);
-    if (!G.answered) { G.time -= dt; if (G.time <= 0) { G.time = 0; answer(-1); } }
-    else { G.feedT += dt; if (G.feedT > 1.5) next(); }
+  function openMenu() {
+    leaveOnline();
+    state = 'menu';
+    mode = 'solo';
+    G = null;
+    overlay.classList.add('hidden');
+    playEl.classList.add('hidden');
+    startEl.classList.remove('hidden');
+    startEl.scrollTop = 0;
+    paintSettings();
   }
-
-  // ── DISEGNO ─────────────────────────────────────
-  function layout() {
-    const W = PP.W, H = PP.H, land = W > H * 1.1;
-    if (land) {
-      const cw = Math.min(W * 0.42, 460), ch = Math.min(H - 140, cw * 0.78);
-      geo = { W, H, land, card: { x: W * 0.27 - cw / 2 + 20, y: 80 + (H - 100 - ch) / 2, w: cw, h: ch } };
-      const tw = Math.min(W * 0.4, 400), th = Math.min(74, (H - 140) / 4 - 14), tx = W * 0.72 - tw / 2;
-      geo.tags = [0, 1, 2, 3].map(i => ({ x: tx, y: 90 + i * (th + 16) + (H - 100 - 4 * (th + 16)) / 2, w: tw, h: th }));
+  function paintSettings() {
+    lvBtns.forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.level) === level)));
+    dirBtns.forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.dir) === soloDir)));
+    btnRegion.textContent = 'Region: ' + REGIONS[region];
+    btnRegion.setAttribute('aria-label', 'Region: ' + REGIONS[region] + ' (tap to change)');
+    const best = store.get(CFG.soloKey(), 0), st = store.get('stats-' + level, { w: 0, l: 0 });
+    const parts = [];
+    if (best) parts.push(`Best solo score (${REGIONS[region]}): ${best}`);
+    if (st.w + st.l) parts.push(`${LEVELS[level]} CPU: ${st.w} wins · ${st.l} losses`);
+    recordEl.textContent = parts.join(' · ');
+  }
+  function showActions(title, text, primary, onPrimary, secondary, onSecondary) {
+    ovTitle.textContent = title;
+    ovText.textContent = text;
+    ovPrimary.textContent = primary;
+    ovSecondary.textContent = secondary || '';
+    ovSecondary.classList.toggle('hidden', !secondary);
+    ovActions = { primary: onPrimary, secondary: onSecondary };
+    overlay.classList.remove('hidden');
+    startEl.classList.add('hidden');
+  }
+  function hideOverlay() { overlay.classList.add('hidden'); startEl.classList.add('hidden'); }
+  function pause() {
+    if (state !== 'playing') return;
+    state = 'paused';
+    if (mode === 'online') {
+      showActions('Online match', 'The match keeps running while this is open.', 'Back to the quiz', resume, 'Leave match', () => { leaveOnline(); openMenu(); });
+    } else if (mode === 'solo') {
+      showActions('Paused', `Card ${Math.max(1, G.qn)} of ${G.total} · ${G.score} points`, 'Resume', resume, 'Main menu', openMenu);
     } else {
-      const cw = Math.min(W - 40, 420), ch = Math.min(H * 0.38, cw * 0.82);
-      geo = { W, H, land, card: { x: (W - cw) / 2, y: 88, w: cw, h: ch } };
-      const tw = Math.min(W - 40, 420), th = Math.min(66, (H - ch - 130) / 4 - 12);
-      geo.tags = [0, 1, 2, 3].map(i => ({ x: (W - tw) / 2, y: 88 + ch + 22 + i * (th + 12), w: tw, h: th }));
+      const ord = order(), nm = names();
+      showActions('Paused', `Round ${G.round} · ${nm[ord[0]]} ${G.pts[ord[0]]} – ${G.pts[ord[1]]} ${nm[ord[1]]}`, 'Resume', resume, 'Main menu', openMenu);
     }
   }
-  function mapBg(ctx) {
-    const { W, H } = geo;
-    A.drawSprite(ctx, 'oldmap', 0, 0, W, H, (c, w, h) => {
-      c.fillStyle = '#d9c49a'; c.fillRect(0, 0, w, h);
-      c.fillStyle = A.pat(c, 'paper', { color: '#d4bd8e', scale: 1 }); c.fillRect(0, 0, w, h);
-      // "terre" fatte con rumore: macchie più scure con contorno
-      const r = A.rng(17), n = A.fbm(9, 3, 5);
-      const S = 8, cols = Math.ceil(w / S), rows = Math.ceil(h / S), lo = A.canvas(cols, rows), lc = lo.getContext('2d'), id = lc.createImageData(cols, rows);
-      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-        const v = n(x * S * 0.9, y * S * 0.9), k = (y * cols + x) * 4;
-        const land = clamp((v - 0.55) * 14, 0, 1), coast = clamp(1 - Math.abs(v - 0.56) * 60, 0, 1);
-        id.data[k] = 110; id.data[k + 1] = 78; id.data[k + 2] = 40; id.data[k + 3] = Math.round(land * 60 + coast * 90);
-      }
-      lc.putImageData(id, 0, 0); c.imageSmoothingEnabled = true; c.drawImage(lo, 0, 0, cols * S, rows * S);
-      // reticolo di meridiani e paralleli
-      c.strokeStyle = 'rgba(90,60,30,.22)'; c.lineWidth = 1;
-      for (let x = 0; x < w; x += w / 12) { c.beginPath(); c.moveTo(x, 0); c.bezierCurveTo(x + 20, h * 0.3, x - 20, h * 0.7, x, h); c.stroke(); }
-      for (let y = 0; y < h; y += h / 8) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
-      // rosa dei venti
-      const cx = w * 0.88, cy = h * 0.82, R = Math.min(w, h) * 0.1;
-      c.strokeStyle = 'rgba(90,50,20,.5)'; c.lineWidth = 1.5; c.beginPath(); c.arc(cx, cy, R, 0, 7); c.stroke(); c.beginPath(); c.arc(cx, cy, R * 0.85, 0, 7); c.stroke();
-      for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, L = k % 2 ? R * 0.6 : R * 1.05; c.fillStyle = k % 2 ? 'rgba(90,50,20,.35)' : 'rgba(120,40,30,.55)'; c.beginPath(); c.moveTo(cx + Math.cos(a) * L, cy + Math.sin(a) * L); c.lineTo(cx + Math.cos(a + 0.5) * R * 0.15, cy + Math.sin(a + 0.5) * R * 0.15); c.lineTo(cx + Math.cos(a - 0.5) * R * 0.15, cy + Math.sin(a - 0.5) * R * 0.15); c.fill(); }
-      c.fillStyle = 'rgba(90,50,20,.7)'; c.font = `700 ${R * 0.3}px ${SERIF}`; c.textAlign = 'center'; c.fillText('N', cx, cy - R * 1.15);
-      // macchie e bordi bruciati
-      for (let i = 0; i < 14; i++) { const x = r() * w, y = r() * h, s = 20 + r() * 80; const g = c.createRadialGradient(x, y, 0, x, y, s); g.addColorStop(0, 'rgba(120,80,30,.12)'); g.addColorStop(1, 'rgba(120,80,30,0)'); c.fillStyle = g; c.fillRect(x - s, y - s, s * 2, s * 2); }
-      const v = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75); v.addColorStop(0, 'rgba(60,30,10,0)'); v.addColorStop(1, 'rgba(60,30,10,.55)'); c.fillStyle = v; c.fillRect(0, 0, w, h);
-    });
+  function resume() {
+    if (state !== 'paused') return;
+    state = 'playing';
+    last = performance.now();
+    hideOverlay();
   }
-  function paperCard(ctx, x, y, w, h, rot, col = '#f6efdc') {
-    ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(rot);
-    ctx.shadowColor = 'rgba(40,20,5,.45)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 6;
-    ctx.fillStyle = col; ctx.fillRect(-w / 2, -h / 2, w, h); ctx.shadowColor = 'transparent';
-    ctx.fillStyle = A.pat(ctx, 'paper', { color: col, scale: 0.7 }); ctx.globalAlpha = 0.6; ctx.fillRect(-w / 2, -h / 2, w, h); ctx.globalAlpha = 1;
-    const g = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2); g.addColorStop(0, 'rgba(255,255,255,.2)'); g.addColorStop(1, 'rgba(120,90,50,.15)'); ctx.fillStyle = g; ctx.fillRect(-w / 2, -h / 2, w, h);
-    return () => ctx.restore();
-  }
-  function pin(ctx, x, y, r, col) {
-    A.shadow(ctx, x + r * 0.5, y + r * 0.7, r * 0.9, r * 0.5, 0.4);
-    A.ball(ctx, x, y, r, col, { light: 0.5 });
-  }
-  function drawCard(ctx) {
-    const c = geo.card, q = G.qs[G.qi], e = PP.easeOut(G.cardIn), dy = (1 - e) * -40;
-    ctx.globalAlpha = e;
-    const done = paperCard(ctx, c.x, c.y + dy, c.w, c.h, G.tilt);
-    const w = c.w, h = c.h;
-    // timbro e intestazione
-    ctx.fillStyle = 'rgba(120,40,30,.75)'; ctx.font = `700 ${Math.min(14, w * 0.035)}px ${SERIF}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText(`No. ${String(G.qi + 1).padStart(2, '0')} / ${G.qs.length}`, -w / 2 + 16, -h / 2 + 18);
-    ctx.textAlign = 'right'; ctx.fillText(q[1].toUpperCase(), w / 2 - 16, -h / 2 + 18);
-    ctx.strokeStyle = 'rgba(120,40,30,.3)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(-w / 2 + 14, -h / 2 + 30); ctx.lineTo(w / 2 - 14, -h / 2 + 30); ctx.stroke();
-    // bandiera appuntata
-    const fw = Math.min(w * 0.5, (h - 130) * 1.33), fh = fw * 0.75, fx = -fw / 2, fy = -h / 2 + 44;
-    ctx.save(); ctx.translate(0, fy + fh / 2); ctx.rotate(-G.tilt * 1.5);
-    ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 3; ctx.fillStyle = '#fff'; ctx.fillRect(fx - 5, -fh / 2 - 5, fw + 10, fh + 10); ctx.shadowColor = 'transparent';
-    if (dir === 1 && !G.answered) {
-      ctx.fillStyle = '#cbb88e'; ctx.fillRect(fx, -fh / 2, fw, fh);
-      ctx.strokeStyle = 'rgba(90,60,30,.4)'; ctx.beginPath(); ctx.moveTo(fx, -fh / 2); ctx.lineTo(0, 0); ctx.lineTo(fx + fw, -fh / 2); ctx.stroke();
-      ctx.fillStyle = '#8a2a1e'; ctx.beginPath(); ctx.arc(0, 0, fh * 0.14, 0, 7); ctx.fill();
-      ctx.fillStyle = '#f0d8b0'; ctx.font = `700 ${fh * 0.16}px ${SERIF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('?', 0, 1);
-    } else FL.draw(ctx, q, fx, -fh / 2, fw, fh);
-    pin(ctx, 0, -fh / 2 - 2, Math.max(5, fw * 0.035), '#c8302a');
-    ctx.restore();
-    // domanda
-    const qy = fy + fh + 22, big = Math.min(30, w * 0.075);
-    ctx.textAlign = 'center'; ctx.fillStyle = '#5a4630'; ctx.font = `italic ${Math.min(16, w * 0.04)}px ${SERIF}`;
-    ctx.fillText(dir === 0 ? 'What is the capital of' : 'Which country has this capital?', 0, qy);
-    ctx.fillStyle = '#2a1e12'; ctx.font = `700 ${big}px ${SERIF}`;
-    let t = dir === 0 ? q[0] : q[3]; ctx.fillText(fit(ctx, t, w - 30, big), 0, qy + big * 1.1);
-    done(); ctx.globalAlpha = 1;
-  }
-  function fit(ctx, t, maxW, size) { let s = size; while (ctx.measureText(t).width > maxW && s > 10) { s -= 1; ctx.font = ctx.font.replace(/\d+(\.\d+)?px/, `${s}px`); } return t; }
-  function drawTag(ctx, i) {
-    const t = geo.tags[i], o = G.opts[i], q = G.qs[G.qi];
-    const isRight = o === q, show = G.answered;
-    let col = '#efe2c0';
-    if (show && isRight) col = '#cfe8b0'; else if (show && i === G.picked) col = '#f0b8a8';
-    const appear = clamp(G.cardIn * 1.4 - i * 0.12, 0, 1), dx = (1 - PP.easeOut(appear)) * 60;
-    ctx.globalAlpha = appear;
-    const done = paperCard(ctx, t.x + dx, t.y, t.w, t.h, G.tagTilt[i] + (show && i === G.picked && !isRight ? Math.sin(G.feedT * 30) * 0.02 * Math.max(0, 1 - G.feedT * 2) : 0), col);
-    const w = t.w, h = t.h;
-    // occhiello con spago
-    ctx.fillStyle = '#b08a4a'; ctx.beginPath(); ctx.arc(-w / 2 + h * 0.42, 0, h * 0.17, 0, 7); ctx.fill();
-    ctx.fillStyle = '#3a2a18'; ctx.beginPath(); ctx.arc(-w / 2 + h * 0.42, 0, h * 0.09, 0, 7); ctx.fill();
-    ctx.strokeStyle = '#8a6a3a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-w / 2 + h * 0.42, 0); ctx.bezierCurveTo(-w / 2, -h * 0.2, -w / 2 - 20, h * 0.4, -w / 2 - 30, h * 0.2); ctx.stroke();
-    ctx.strokeStyle = 'rgba(90,60,30,.35)'; ctx.setLineDash([4, 4]); ctx.strokeRect(-w / 2 + 6, -h / 2 + 6, w - 12, h - 12); ctx.setLineDash([]);
-    // lettera e testo
-    ctx.fillStyle = 'rgba(120,40,30,.8)'; ctx.font = `700 ${h * 0.24}px ${SERIF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('ABCD'[i], -w / 2 + h * 0.95, 0);
-    const label = dir === 0 ? o[3] : o[0], size = Math.min(24, h * 0.36);
-    ctx.fillStyle = '#2a1e12'; ctx.font = `700 ${size}px ${SERIF}`; ctx.textAlign = 'left';
-    fit(ctx, label, w - h * 1.35 - 50, size); ctx.fillText(label, -w / 2 + h * 1.25, 1);
-    if (show && (isRight || i === G.picked)) {
-      ctx.save(); ctx.translate(w / 2 - h * 0.55, 0); ctx.rotate(-0.25);
-      ctx.strokeStyle = isRight ? 'rgba(40,110,40,.85)' : 'rgba(170,30,20,.85)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(0, 0, h * 0.32, 0, 7); ctx.stroke();
-      ctx.fillStyle = ctx.strokeStyle; ctx.font = `900 ${h * 0.3}px ${SERIF}`; ctx.textAlign = 'center'; ctx.fillText(isRight ? '✓' : '✗', 0, 1);
-      ctx.restore();
-    }
-    done(); ctx.globalAlpha = 1;
-    return { x: t.x, y: t.y, w: t.w, h: t.h, i };
-  }
-  function hud(ctx) {
-    const { W } = geo;
-    // targhetta di ottone con punti e serie
-    A.panel(ctx, 14, 12, 170, 48, 10, '#8a6a2a', { depth: 3 });
-    const g = ctx.createLinearGradient(0, 12, 0, 60); g.addColorStop(0, 'rgba(255,240,190,.45)'); g.addColorStop(1, 'rgba(80,50,10,.2)'); ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(14, 12, 170, 48, 10); ctx.fill();
-    PP.text(`${G.score}`, 30, 36, 22, '#2a1a08', 'left', 900);
-    PP.text(G.streak > 1 ? `×${G.streak} streak` : 'points', 172, 36, 12, '#3a2810', 'right', 800);
-    // clessidra / barra del tempo
-    const port = !geo.land && W - 330 < 80, bw = port ? W - 70 : Math.min(260, W - 330), bx = port ? 16 : W / 2 - bw / 2, by = port ? 64 : 28;
-    ctx.save(); ctx.translate(0, by - 28);
-    {
-      ctx.fillStyle = 'rgba(60,35,15,.55)'; ctx.beginPath(); ctx.roundRect(bx, 28, bw, 14, 7); ctx.fill();
-      const f = clamp(G.time / TIME, 0, 1); ctx.fillStyle = f < 0.3 ? '#b8382a' : '#c8963e'; ctx.beginPath(); ctx.roundRect(bx + 2, 30, (bw - 4) * f, 10, 5); ctx.fill();
-      PP.text(`${Math.ceil(G.time)}s`, bx + bw + 18, 35, 13, '#3a2410', 'center', 900);
-    }
-    ctx.restore();
-    if (G.answered && G.lastPts) { ctx.globalAlpha = clamp(1.5 - G.feedT, 0, 1); PP.text(`+${G.lastPts}`, 100, 78 - G.feedT * 10, 18, '#2a6a20', 'center', 900); ctx.globalAlpha = 1; }
-  }
-  function draw(ctx, W, H) {
-    if (!G) prep();
-    layout(); mapBg(ctx);
-    if (G.over && !frozen) { hud(ctx); return; }
-    drawCard(ctx);
-    btns = [0, 1, 2, 3].map(i => drawTag(ctx, i));
-    hud(ctx);
-    if (G.answered && G.picked !== -2) {
-      const q = G.qs[G.qi], ok = G.picked >= 0 && G.opts[G.picked] === q;
-      if (!ok) { const c = geo.card; PP.text(G.picked < 0 ? `Time! ${q[3]} is the capital of ${q[0]}` : `${q[3]} is the capital of ${q[0]}`, W / 2, H - 16, 14, '#3a1a10', 'center', 800); void c; }
-    }
+  function setSound(on) {
+    soundOn = on; store.set('sound', on);
+    btnSound.setAttribute('aria-pressed', String(on));
+    btnSound.setAttribute('aria-label', on ? 'Sound on' : 'Sound off');
   }
 
-  // ── INPUT ───────────────────────────────────────
-  function pointerDown(p) {
-    if (!G || G.answered || frozen) return;
-    for (const b of btns) if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) { answer(b.i); return; }
-  }
-  function keyDown(code) {
-    if (!G || frozen) return;
-    const k = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, KeyA: 0, KeyB: 1, KeyC: 2, KeyD: 3 }[code];
-    if (k !== undefined && !G.answered) answer(k);
-    else if ((code === 'Enter' || code === 'Space') && G.answered) { G.feedT = 99; }
-  }
-
-  function demo(n) {
-    dir = n === 2 ? 1 : 0; region = n === 3 ? 1 : 0; start(); frozen = false;
-    const find = name => CAP.find(c => c[0] === name);
-    const qs = { 1: 'Japan', 2: 'Canada', 3: 'Portugal' };
-    const q = find(qs[n] || 'Japan'); G.qs[0] = q; makeOpts(); G.qi = n === 1 ? 4 : n === 2 ? 7 : 10; G.qs[G.qi] = q;
-    G.score = [0, 820, 1450, 2140][n]; G.streak = [0, 3, 1, 6][n]; G.time = [0, 8.4, 5.1, 9.3][n]; G.cardIn = 1;
-    if (n === 3) { const i = G.opts.indexOf(q); G.answered = true; G.picked = i; G.feedT = 0.3; G.lastPts = 280; }
-    if (n === 2) { const wrong = G.opts.findIndex(o => o !== q); G.answered = true; G.picked = wrong; G.feedT = 0.4; }
-    frozen = true;
-  }
-  function icon(c, S) {
-    c.fillStyle = '#d9c49a'; c.fillRect(0, 0, S, S); c.fillStyle = A.pat(c, 'paper', { color: '#d4bd8e', scale: 1 }); c.fillRect(0, 0, S, S);
-    c.strokeStyle = 'rgba(90,60,30,.3)'; for (let k = 1; k < 4; k++) { c.beginPath(); c.moveTo(0, k * S / 4); c.lineTo(S, k * S / 4); c.moveTo(k * S / 4, 0); c.lineTo(k * S / 4, S); c.stroke(); }
-    // spillo sulla mappa con stella della capitale
-    c.fillStyle = '#7a2a1e'; c.beginPath(); for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5 - Math.PI / 2, r = k % 2 ? S * 0.11 : S * 0.26; c.lineTo(S / 2 + Math.cos(a) * r, S * 0.58 + Math.sin(a) * r); } c.closePath(); c.fill();
-    c.strokeStyle = '#555'; c.lineWidth = S * 0.03; c.beginPath(); c.moveTo(S * 0.5, S * 0.55); c.lineTo(S * 0.62, S * 0.22); c.stroke();
-    A.ball(c, S * 0.64, S * 0.2, S * 0.1, '#c8302a', { light: 0.5 });
-  }
-
-  PP.run({
-    id: GAME_ID,
-    title: 'Capitals Quiz',
-    intro: 'Twelve countries, four answers each, twelve seconds per card.\nAnswer quickly for bonus points and keep your streak alive.',
-    stats: () => [{ label: 'Best', value: store.get(`best${region}${dir}`, 0), hi: true }, { label: 'Perfect rounds', value: store.get('perfect', 0) }, { label: 'Rounds', value: store.get('played', 0) }],
-    choices: () => [
-      { label: 'Question', style: 'cards', value: dir, onChange: i => { dir = i; PP.showMain(); }, options: [{ label: 'Find the capital', desc: 'See the country and its flag, pick the capital' }, { label: 'Find the country', desc: 'See the capital, pick the country it belongs to' }] },
-      { label: 'Region', options: REGIONS, value: region, onChange: i => { region = i; PP.showMain(); } },
-    ],
-    playLabel: 'Start the tour',
-    pauseText: () => `Card ${G.qi + 1} of ${G.qs.length} · ${G.score} points`,
-    init() { region = store.get('region', 0); dir = store.get('dir', 0); },
-    start() { frozen = false; store.set('region', region); store.set('dir', dir); start(); },
-    update, draw, pointerDown, keyDown, demo, icon,
+  // ── buttons ──
+  function on(btn, fn) { btn.addEventListener('click', e => { audio(); sfx.click(); btn.blur(); fn(e); }); }
+  lvBtns.forEach(b => on(b, () => { level = Number(b.dataset.level); store.set('level', level); paintSettings(); }));
+  dirBtns.forEach(b => on(b, () => { soloDir = Number(b.dataset.dir); store.set('dir', soloDir); paintSettings(); }));
+  on(btnRegion, () => { region = (region + 1) % REGIONS.length; store.set('region', region); paintSettings(); });
+  on($('btn-solo'), () => startLocal('solo'));
+  on($('btn-cpu'), () => startLocal('cpu'));
+  on($('btn-duo'), () => startLocal('duo'));
+  on($('btn-online'), () => {
+    if (!window.PewPlayLobby) return;
+    window.PewPlayLobby.open({ game: GAME_ID, max: 2, title: 'Play online', gameTitle: CFG.title, onReady: startOnline, onCancel: openMenu });
   });
+  on(ovPrimary, () => ovActions.primary && ovActions.primary());
+  on(ovSecondary, () => ovActions.secondary && ovActions.secondary());
+  on(btnPause, () => { if (state === 'playing') pause(); else if (state === 'paused') resume(); });
+  on(btnSound, () => setSound(!soundOn));
+
+  // online: whoever stays away too long leaves the match, so the other player is not stuck
+  let awayTimer = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      pause();
+      if (room) awayTimer = setTimeout(() => {
+        if (document.hidden && room) { leaveOnline(); state = 'over'; showActions('Match over', 'You were away too long and left the online match.', 'Main menu', openMenu, null, null); }
+      }, GIVE_UP_AFTER);
+    } else clearTimeout(awayTimer);
+  });
+  window.addEventListener('pagehide', () => leaveOnline());
+
+  // ── loop ──
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    if (G) {
+      const runs = state === 'playing' || (mode === 'online' && state === 'paused');
+      if (runs) {
+        if (mode === 'online' && net && !net.host) { if (G.phase !== 'over' && G.phase !== 'wait') G.t = Math.min(G.dur, G.t + dt); }
+        else step(dt);
+      }
+      if (net) watchdog();
+      render();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  setSound(soundOn);
+  openMenu();
+  requestAnimationFrame(t => { last = t; frame(t); });
 })();
