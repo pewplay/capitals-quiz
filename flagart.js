@@ -753,5 +753,7 @@
     svg,
     ratio: code => (D[code] ? D[code][0] / D[code][1] : 1.5),
     codes: () => Object.keys(D),
+    // flags that look the same: never offered together as answers
+    twins: { td: 'ro', ro: 'td', id: 'mc', mc: 'id' },
   };
 })();

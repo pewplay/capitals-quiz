@@ -123,8 +123,9 @@
   function makeDeck(seed, solo) { return shuffle(poolFor(solo).slice(), rng(seed)); }
   function question(qid) {
     const solo = G.solo, q = G.deck[qid % G.deck.length], r = rng((G.seed ^ Math.imul(qid + 1, 0x9E3779B1)) >>> 0);
-    const same = shuffle(ALL.filter(c => c !== q && c.region === q.region), r);
-    const other = shuffle(ALL.filter(c => c.region !== q.region), r);
+    const twin = window.FlagArt.twins[q.code];
+    const same = shuffle(ALL.filter(c => c !== q && c.region === q.region && c.code !== twin), r);
+    const other = shuffle(ALL.filter(c => c.region !== q.region && c.code !== twin), r);
     const opts = [q].concat(same.slice(0, CFG.sameRegion));
     for (let i = 0; opts.length < 4; i++) opts.push(other[i]);
     return { q, opts: shuffle(opts, r), kind: CFG.kind(qid, solo), right: -1 };
