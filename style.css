@@ -101,11 +101,13 @@ html, body {
 .dots i.on { background: var(--c); }
 .chip .short { display: none; }
 @media (max-width: 380px) { .chip .long { display: none; } .chip .short { display: inline; } }
-.ping-good { color: var(--ok); }
-:root[data-theme="dark"] .ping-good { color: #4ade80; }
-.ping-mid { color: var(--warn); }
-.ping-bad { color: var(--bad); }
-:root[data-theme="dark"] .ping-bad { color: #f87171; }
+#ping[data-level="good"] { color: var(--ok); }
+:root[data-theme="dark"] #ping[data-level="good"] { color: #4ade80; }
+#ping[data-level="ok"] { color: var(--warn); }
+#ping[data-level="bad"] { color: var(--bad); }
+:root[data-theme="dark"] #ping[data-level="bad"] { color: #f87171; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ans:focus-visible { outline: 3px solid var(--pp-accent); outline-offset: 2px; }
 
 /* ── question card ── */
 .stage {

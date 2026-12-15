@@ -15,6 +15,7 @@ Read the country and tap its capital, or in the reverse mode tap the country of 
 | 1–4 / 7–0 | Player 1 / Player 2 answers on one keyboard |
 | Enter / Space | Next card after answering (Solo) |
 | Esc / P | Pause |
+| M | Sound on / off |
 
 ## Run it locally
 

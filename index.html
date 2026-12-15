@@ -20,6 +20,7 @@
         <p id="subject" class="subject"></p>
         <div id="flagbox" class="flagbox"></div>
         <p id="note" class="note" aria-live="polite"></p>
+        <p id="sr" class="sr-only" aria-live="polite"></p>
         <div id="banner" class="banner hidden"><span id="banner-small" class="banner-small"></span><span id="banner-big" class="banner-big"></span></div>
       </div>
       <div id="pad0" class="pad"></div>
@@ -89,7 +90,7 @@
     </section>
 
     <div id="overlay" class="pp-overlay hidden">
-      <div class="pp-panel" role="dialog" aria-labelledby="ov-name">
+      <div class="pp-panel" role="dialog" aria-modal="true" aria-labelledby="ov-name">
         <div class="pp-head">
           <svg class="pp-icon" viewBox="0 0 52 52" aria-hidden="true"><rect width="52" height="52" rx="14" fill="#eef0f6"/><path d="M8 17l12-5 12 5 12-5v24l-12 5-12-5-12 5z" fill="#cfe3d4"/><path d="M20 12v24M32 17v24" stroke="#9bb8a3" stroke-width="1.5"/><path d="M26 41s-9-9-9-16a9 9 0 0 1 18 0c0 7-9 16-9 16z" fill="#6a4af0"/><path d="M26 19.5l1.7 3.5 3.8.5-2.8 2.6.7 3.8-3.4-1.8-3.4 1.8.7-3.8-2.8-2.6 3.8-.5z" fill="#fff"/></svg>
           <div id="ov-title" class="pp-eyebrow"></div>
@@ -106,6 +107,7 @@
 
   <script src="multiplayer/firebase-config.js"></script>
   <script src="multiplayer/pewplay-mp.js"></script>
+  <script src="multiplayer/pewplay-net.js"></script>
   <script src="multiplayer/pewplay-lobby.js"></script>
   <script src="flagart.js"></script>
   <script src="capitals.js"></script>

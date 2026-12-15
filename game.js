@@ -2,7 +2,10 @@
 //  Capitals Quiz — PewPlay
 //  Solo quiz on capital cities, or a race between two players on the
 //  same questions (same seed): vs the computer, two players on one
-//  screen (each with their own answer buttons) or online.
+//  screen (each with their own answer buttons) or online. Online is
+//  real time: pewplay-net.js carries the host's state and the answers,
+//  your own answer shows in the same frame you tap it, and the host
+//  referees by the time each player needed on their own screen.
 //  Plain script (no modules): works by opening index.html directly.
 //  Copyright (c) 2026 PewPlay · MIT License
 // ================================================================
@@ -41,7 +44,7 @@
   const DUEL_TIME = 10, ROUND_Q = 5, WIN_ROUNDS = 2, MAX_ROUNDS = 5, MAX_TB = 3;
   const REVEAL = 1.7, COUNT_DUEL = 2.6, COUNT_SOLO = 1.2;
   const ONLINE_EXTRA = 0.6;                       // the host waits a little longer for answers already on the way
-  const HB_EVERY = 2000, WAIT_AFTER = 9000, GIVE_UP_AFTER = 30000;
+  const WAIT_AFTER = 4000, GIVE_UP_AFTER = 15000;   // silence from the rival: waiting panel, then the match ends
   const ALL = CFG.pool;
 
   const store = {
@@ -74,23 +77,29 @@
   const bannerEl = $('banner'), bannerSmall = $('banner-small'), bannerBig = $('banner-big');
   const pads = [$('pad0'), $('pad1')];
   const overlay = $('overlay'), ovTitle = $('ov-title'), ovText = $('ov-text'), ovPrimary = $('ov-primary'), ovSecondary = $('ov-secondary');
-  const startEl = $('start'), recordEl = $('record');
+  const startEl = $('start'), recordEl = $('record'), srEl = $('sr');
+  function announce(msg) { if (srEl) { srEl.textContent = ''; srEl.textContent = msg; } }
   const btnPause = $('btn-pause'), btnSound = $('btn-sound'), btnRegion = $('btn-region');
   const lvBtns = Array.from(document.querySelectorAll('.seg-lv'));
   const dirBtns = Array.from(document.querySelectorAll('.seg-dir'));
 
   // ── settings ──
-  let level = clamp(store.get('level', 1), 0, 2);
-  let region = clamp(store.get('region', 0), 0, REGIONS.length - 1);
-  let soloDir = clamp(store.get('dir', 0), 0, 1);
-  let soundOn = store.get('sound', true);
+  const intSetting = (k, d, hi) => { const v = store.get(k, d); return Number.isInteger(v) && v >= 0 && v <= hi ? v : d; };
+  let level = intSetting('level', 1, 2);
+  let region = intSetting('region', 0, REGIONS.length - 1);
+  let soloDir = intSetting('dir', 0, 1);
+  let soundOn = store.get('sound', true) !== false;
+  const numOr0 = v => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+  const bestOf = () => numOr0(store.get(CFG.soloKey(), 0));
+  const statsOf = lv => { const st = store.get('stats-' + lv, null); return st && typeof st === 'object' ? { w: numOr0(st.w), l: numOr0(st.l) } : { w: 0, l: 0 }; };
 
   // ── state ──
   let mode = 'solo';             // solo | cpu | duo | online
   let state = 'menu';            // menu | playing | paused | over
   let G = null;                  // the match (on the host / local device it is the referee)
   let ovActions = {};
-  let room = null, net = null;   // online
+  let room = null, net = null, pnet = null;   // online (pnet = pewplay-net.js)
+  let demoMode = false;   // ?demo=1..3: frozen scenes for screenshots, nothing is saved
   let shownQ = -1, shownPhase = '', shownKey = '';
 
   // ── audio (made in code) ──
@@ -243,8 +252,8 @@
       }
     }
   }
-  function grace() { return net ? clamp(net.rtt / 2 + 150, 150, 700) : 0; }
-  function changed() { if (mode === 'online' && net && net.host) hostSend(); }
+  function grace() { return pnet ? clamp(pnet.stats().rtt / 2 + 150, 150, 700) : 0; }
+  function changed() { /* online: the host's state streams out through pewplay-net.js (20/s direct, 10/s relay) */ }
 
   // ── who is who on this screen ──
   function me() { return mode === 'online' && net && !net.host ? 1 : 0; }
@@ -283,7 +292,7 @@
       const keys = mode === 'duo' ? (slot === 0 ? KEYS_P1 : KEYS_P2) : KEYS_SOLO;
       Q.opts.forEach((o, i) => {
         const b = document.createElement('button');
-        b.type = 'button'; b.className = 'ans'; b.tabIndex = -1;
+        b.type = 'button'; b.className = 'ans';
         b.dataset.slot = slot; b.dataset.i = i;
         b.setAttribute('aria-label', (fa ? 'Flag of ' + o.name : CFG.label(Q.kind, o)) + ' (key ' + keys[i] + ')');
         b.innerHTML = `<span class="key">${keys[i]}</span>` + (fa ? `<span class="fl">${window.FlagArt.svg(o.code)}</span><span class="label"></span>` : `<span class="label"></span>`);
@@ -294,6 +303,8 @@
       void k;
     });
     drawFlag(false);
+    const opts = Q.opts.map((o, i) => `${i + 1}: ${CFG.label(Q.kind, o)}`).join(', ');
+    announce(`${CFG.prompt(Q.kind)} ${CFG.subject(Q.kind, Q.q)}? Options: ${opts}.`);
   }
   function drawFlag(revealed) {
     const Q = current();
@@ -309,8 +320,6 @@
     const info = mode === 'solo' ? `Card ${Math.max(1, G.qn)} of ${G.total} · ${REGIONS[region]}`
       : G.qn > ROUND_Q ? `Round ${G.round} · tiebreak` : `Round ${G.round} · question ${Math.max(1, G.qn)} of ${ROUND_Q}`;
     if (qinfoEl.textContent !== info) qinfoEl.textContent = info;
-    const ping = mode === 'online' && net ? pingText() : '';
-    if (pingEl.textContent !== ping) { pingEl.textContent = ping; pingEl.className = ping ? pingClass() : ''; }
     if (mode === 'solo') {
       key = `s|${G.score}|${G.streak}`;
       if (key === hudEl.dataset.k) return;
@@ -421,10 +430,16 @@
     const slot = Number(b.dataset.slot);
     press(slot, Number(b.dataset.i));
   });
-  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.ans'); if (b) b.blur(); });
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('.ans');
+    if (!b) return;
+    if (e.detail === 0) { audio(); press(Number(b.dataset.slot), Number(b.dataset.i)); }   // Enter/Space on a focused answer
+    b.blur();
+  });
 
   document.addEventListener('keydown', e => {
     if (document.querySelector('.ppl')) return;      // online lobby open
+    if (e.code === 'KeyM' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) { setSound(!soundOn); announce(soundOn ? 'Sound on' : 'Sound off'); return; }
     const onButton = e.target && e.target.tagName === 'BUTTON';
     if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
       e.preventDefault();
@@ -437,6 +452,7 @@
       return;
     }
     if (state !== 'playing') return;
+    if (onButton && (e.code === 'Enter' || e.code === 'Space')) return;   // let the focused button click (answer / pause / sound)
     if (e.code === 'Space' || e.code === 'Enter' || e.code.startsWith('Arrow')) e.preventDefault();
     if (onButton) e.target.blur();
     if (e.repeat) return;
@@ -455,14 +471,28 @@
     else if ((e.code === 'Enter' || e.code === 'Space') && G && G.solo && G.phase === 'reveal') G.t = G.dur;
   });
 
-  // ── online ──
+  // ── online: lobby comune, host arbitro, pewplay-net.js (latenza regola 4a) ──
+  // Both screens build the same questions from the host's seed. The host streams the match
+  // state through pewplay-net (20/s direct, 10/s relay, old messages dropped, true message
+  // age, ping on screen); the guest's answer is an event carrying the time it took on the
+  // guest's own screen, so network delay does not slow the guest down. The host waits a
+  // grace of half the measured round trip (+150 ms, capped) before awarding its own right
+  // answer, in case the rival answered faster on their screen. Rematch is an `again` event
+  // from both players, then the host starts a new seed.
+  function hostState() {
+    if (!G) return { wait: 1 };
+    return {
+      seed: G.seed, qid: G.qid, round: G.round, qn: G.qn, total: G.total, tb: G.tb, ph: G.phase,
+      left: Math.round(Math.max(0, G.dur - G.t) * 1000), dur: Math.round(G.dur * 1000),
+      pts: G.pts, wins: G.wins, tot: G.tot, lock: G.lock, win: G.winner, gain: G.gain, mw: G.mw,
+      lr: G.lastRound === undefined ? -1 : G.lastRound,
+      ans: G.ans.map(a => (a ? [a.i, a.ok ? 1 : 0] : null)), pend: G.pend ? 1 : 0,
+    };
+  }
   function startOnline(r) {
     room = r;
     mode = 'online';
-    net = {
-      host: r.isHost, seq: 0, lastN: 0, again: new Set(), rtt: 0, direct: !!r.direct,
-      lastSeen: performance.now(), waiting: false, hbAt: 0, hbN: 0, peerTs: 0, peerTsAt: 0,
-    };
+    net = { host: r.isHost, againMe: false, againPeer: false, waiting: false, resume: null };
     G = null;
     if (net.host) {
       r.markPlaying();
@@ -470,77 +500,56 @@
     } else {
       newMatch(0); G.qid = -1; G.phase = 'wait';
     }
-    const onHb = m => {
-      if (!net || !m || typeof m.ts !== 'number') return;
-      heard();
-      net.peerTs = m.ts; net.peerTsAt = performance.now();
-      if (typeof m.echo === 'number' && m.echo > 0) { const s = performance.now() - m.echo - (m.held || 0); if (s >= 0 && s < 10000) net.rtt = net.rtt ? net.rtt * 0.7 + s * 0.3 : s; }
-    };
-    const onAnswer = d => {
-      if (!net || !net.host || !d) return;
-      heard();
-      if (d.q === G.qid && Number.isInteger(d.i) && d.i >= 0 && d.i < 4) answer(1, d.i, d.t);
-    };
-    r.on('state', s => { if (net && !net.host && s) guestState(s); });
-    r.on('players-data', all => { for (const uid in all) if (uid !== r.uid && all[uid] && all[uid].hb) onHb(all[uid].hb); });
-    r.on('direct-message', m => {
-      if (!net || !m) return;
-      if (m.k === 's' && !net.host) guestState(m.s);
-      else if (m.k === 'a') onAnswer(m.d);
-      else if (m.k === 'hb') onHb(m);
-    });
-    r.on('direct', open => { if (net) net.direct = open; });
-    r.on('event', e => {
-      if (!net) return;
-      if (e.type === 'a' && !e.mine) onAnswer(e.d);
-      if (e.type === 'again') {
-        if (!e.mine) heard();
-        if (net.host) {
-          net.again.add(e.from);
-          if (net.again.size >= 2) { net.again.clear(); newMatch(newSeed()); state = 'playing'; hideOverlay(); showPlay(); hostSend(); }
+    pnet = window.PewPlayNet.create(r, {
+      rate: 20, rateRelay: 10,
+      pingEl: pingEl,
+      getState: () => (net && net.host ? hostState() : { q: G ? G.qid : -1, lock: G && G.lock[1] ? 1 : 0 }),
+      onState: (st, age) => { if (net && !net.host && st && typeof st.seed === 'number') guestState(st, age); },
+      onEvent: (type, d) => {
+        if (!net) return;
+        if (type === 'a' && net.host && d && d.q === G.qid && Number.isInteger(d.i) && d.i >= 0 && d.i < 4) answer(1, d.i, d.t);
+        else if (type === 'again') {
+          net.againPeer = true;
+          if (net.host && net.againMe) startRematch();
+          else if (state === 'over') ovText.textContent = 'Your rival wants a rematch!';
         }
-      }
+      },
     });
+    // probes for tools/mp-test/lag-test.cjs, in game units, the same on both screens
+    pnet.probe('p0', () => [G ? G.pts[0] : 0, G ? G.wins[0] : 0]);
+    pnet.probe('p1', () => [G ? G.pts[1] : 0, G ? G.wins[1] : 0]);
+    pnet.probe('ball', () => [G ? G.pts[0] - G.pts[1] : 0, G ? G.qid : -1]);
     r.on('player-left', () => leftAlone('Your rival left the match.'));
     r.on('closed', ev => { if (ev && ev.reason !== 'left') leftAlone('The match was closed.'); });
     state = 'playing';
     hideOverlay();
     showPlay();
-    if (net.host) hostSend();
-    sendHb();
   }
-  function hostSend() {
-    if (!net || !room || !G) return;
-    net.seq++;
-    const s = {
-      n: net.seq, seed: G.seed, qid: G.qid, round: G.round, qn: G.qn, total: G.total, tb: G.tb, ph: G.phase,
-      left: Math.round(Math.max(0, G.dur - G.t) * 1000), dur: Math.round(G.dur * 1000),
-      pts: G.pts, wins: G.wins, tot: G.tot, lock: G.lock, win: G.winner, gain: G.gain, mw: G.mw, lr: G.lastRound === undefined ? -1 : G.lastRound,
-      ans: G.ans.map(a => (a ? [a.i, a.ok ? 1 : 0] : null)), pend: G.pend ? 1 : 0,
-    };
-    if (!room.sendDirect({ k: 's', s }, { reliable: true })) room.replaceState(s).catch(() => {});
-    else if (net.seq % 8 === 0) room.replaceState(s).catch(() => {});
+  function startRematch() {
+    if (!net || !net.host) return;
+    net.againMe = false; net.againPeer = false;
+    newMatch(newSeed());
+    state = 'playing';
+    hideOverlay();
+    showPlay();
   }
-  function guestState(s) {
-    if (!net || !s || typeof s.n !== 'number' || s.n <= net.lastN) return;
-    net.lastN = s.n;
-    heard();
+  function guestState(s, age) {
+    if (!net || !s) return;
     const fresh = !G || G.seed !== s.seed;
-    if (fresh) { newMatch(s.seed); }
+    if (fresh) { newMatch(s.seed); net.againMe = false; net.againPeer = false; }
     const newQ = s.qid !== G.qid;
     const myAns = G.ans[1];
     G.qid = s.qid; G.round = s.round; G.qn = s.qn; G.total = s.total; G.tb = s.tb;
     G.pts = s.pts; G.wins = s.wins; G.tot = s.tot; G.winner = s.win; G.gain = s.gain; G.mw = s.mw; G.lastRound = s.lr;
     G.lock = s.lock.slice(); G.pend = s.pend ? { slot: 0 } : null;
     G.ans = s.ans.map(a => (a ? { i: a[0], ok: !!a[1] } : null));
-    // my answer may still be on its way: keep showing it
+    // my answer may still be on its way: keep showing it (it was shown the frame I tapped)
     if (!newQ && myAns && !G.ans[1] && s.ph === 'q') { G.ans[1] = myAns; if (!myAns.ok) G.lock[1] = true; }
     const prevPhase = G.phase;
     G.phase = s.ph;
     G.dur = s.dur / 1000;
-    const lat = net.rtt / 2000;
     if (s.ph === 'q') { if (newQ) G.t = 0; }      // my clock starts when I see the question
-    else G.t = Math.max(0, G.dur - s.left / 1000 + lat);
+    else G.t = Math.max(0, G.dur - s.left / 1000 + (age || 0) / 1000);   // countdown/reveal: true message age
     if (s.ph !== prevPhase || newQ) {
       if (s.ph === 'reveal' && G.winner >= 0) { if (G.winner === 1) sfx.right(); else sfx.rival(); }
       if (s.ph === 'q' && prevPhase === 'count') sfx.go();
@@ -551,33 +560,19 @@
   function guestAnswer(i) {
     if (!G || G.phase !== 'q' || G.lock[1] || G.ans[1] || G.t >= qTime()) return;
     const Q = current(), ok = i === Q.right, t = Math.round(G.t * 1000);
-    G.ans[1] = { i, ok, t };
+    G.ans[1] = { i, ok, t };                       // shown this frame, confirmed by the host's state
     if (!ok) { G.lock[1] = true; sfx.wrong(); }
-    const d = { q: G.qid, i, t };
-    if (!room.sendDirect({ k: 'a', d }, { reliable: true })) room.send('a', d).catch(() => {});
+    if (pnet) pnet.event('a', { k: 'a', q: G.qid, i, t });
   }
-  function sendHb() {
-    if (!net || !room) return;
-    const now = performance.now();
-    net.hbAt = now;
-    const m = { k: 'hb', ts: now, echo: net.peerTs, held: net.peerTs ? now - net.peerTsAt : 0 };
-    if (!room.sendDirect(m)) { net.hbN++; room.setMine({ hb: { ts: m.ts, echo: m.echo, held: Math.round(m.held), n: net.hbN } }).catch(() => {}); }
-  }
-  function pingText() { return net.rtt ? `Ping ${Math.round(net.rtt)} ms · ${net.direct ? 'direct' : 'relay'}` : (net.direct ? 'direct' : 'relay'); }
-  function pingClass() { return !net.rtt ? '' : net.rtt <= 100 ? 'ping-good' : net.rtt <= 200 ? 'ping-mid' : 'ping-bad'; }
-  function heard() {
-    if (!net) return;
-    net.lastSeen = performance.now();
-    if (net.waiting) {
+  function watchdog() {
+    if (!pnet || !net) return;
+    const silent = pnet.silence();
+    if (net.waiting && silent < WAIT_AFTER) {
       net.waiting = false;
       if (net.resume) net.resume(); else hideOverlay();
       net.resume = null;
+      return;
     }
-  }
-  function watchdog() {
-    const now = performance.now();
-    if (now - net.hbAt > HB_EVERY) sendHb();
-    const silent = now - net.lastSeen;
     if (silent > GIVE_UP_AFTER) { leftAlone('Your rival lost the connection or closed the game.'); return; }
     if (silent > WAIT_AFTER && !net.waiting) {
       net.waiting = true;
@@ -595,7 +590,9 @@
   }
   function leaveOnline() {
     const r = room;
+    if (pnet) { try { pnet.destroy(); } catch (e) { /* already gone */ } pnet = null; }
     net = null; room = null;
+    if (pingEl) pingEl.textContent = '';
     if (r) r.leave().catch(() => {});
   }
 
@@ -607,11 +604,11 @@
     pads.forEach(p => { p.innerHTML = ''; });
     promptEl.textContent = ''; subjectEl.textContent = ''; noteEl.textContent = ''; flagEl.innerHTML = '';
   }
-  function startLocal(m) {
+  function startLocal(m, seed) {
     leaveOnline();
     mode = m;
-    newMatch(newSeed());
-    if (m === 'solo') store.set('played', store.get('played', 0) + 1);
+    newMatch(seed === undefined ? newSeed() : seed);
+    if (m === 'solo' && !demoMode) store.set('played', numOr0(store.get('played', 0)) + 1);
     state = 'playing';
     hideOverlay();
     showPlay();
@@ -619,9 +616,9 @@
   function finish() {
     state = 'over';
     if (G.solo) {
-      const k = CFG.soloKey(), best = store.get(k, 0), rec = G.score > best;
-      if (rec) store.set(k, G.score);
-      if (G.correct === G.total) store.set('perfect', store.get('perfect', 0) + 1);
+      const k = CFG.soloKey(), best = bestOf(), rec = G.score > best;
+      if (rec && !demoMode) store.set(k, G.score);
+      if (G.correct === G.total && !demoMode) store.set('perfect', numOr0(store.get('perfect', 0)) + 1);
       if (G.correct >= G.total * 0.7) sfx.win(); else sfx.lose();
       const miss = G.missed.slice(0, 4).map(CFG.missed).join('\n');
       const text = `${G.score} points · ${G.correct}/${G.total} right · best streak ${G.bestStreak}\n` +
@@ -637,17 +634,19 @@
     const ord = order();
     let text = `Rounds ${G.wins[ord[0]]}–${G.wins[ord[1]]} · points ${G.tot[ord[0]]}–${G.tot[ord[1]]}`;
     if (mode === 'cpu') {
-      const st = store.get('stats-' + level, { w: 0, l: 0 });
+      const st = statsOf(level);
       if (w === 0) st.w++; else if (w === 1) st.l++;
-      store.set('stats-' + level, st);
+      if (!demoMode) store.set('stats-' + level, st);
       text += `\n${LEVELS[level]}: ${st.w} wins · ${st.l} losses`;
     }
     if (w === 2 || mode === 'duo' || isMine(w)) sfx.win(); else sfx.lose();
     if (mode === 'online') {
       showActions(title, text, 'Rematch', () => {
-        if (!room) return;
-        room.send('again', null).catch(() => {});
-        ovText.textContent = 'Waiting for your rival…';
+        if (!room || !net || !pnet) return;
+        net.againMe = true;
+        pnet.event('again', { k: 'again' });
+        if (net.host && net.againPeer) startRematch();
+        else ovText.textContent = 'Waiting for your rival…';
       }, 'Leave', () => { leaveOnline(); openMenu(); });
     } else showActions(title, text, 'Play again', () => startLocal(mode), 'Main menu', openMenu);
   }
@@ -667,7 +666,7 @@
     dirBtns.forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.dir) === soloDir)));
     btnRegion.textContent = 'Region: ' + REGIONS[region];
     btnRegion.setAttribute('aria-label', 'Region: ' + REGIONS[region] + ' (tap to change)');
-    const best = store.get(CFG.soloKey(), 0), st = store.get('stats-' + level, { w: 0, l: 0 });
+    const best = bestOf(), st = statsOf(level);
     const parts = [];
     if (best) parts.push(`Best solo score (${REGIONS[region]}): ${best}`);
     if (st.w + st.l) parts.push(`${LEVELS[level]} CPU: ${st.w} wins · ${st.l} losses`);
@@ -682,6 +681,8 @@
     ovActions = { primary: onPrimary, secondary: onSecondary };
     overlay.classList.remove('hidden');
     startEl.classList.add('hidden');
+    announce(title + '. ' + text.replace(/\n/g, ' '));
+    setTimeout(() => { if (!overlay.classList.contains('hidden')) ovPrimary.focus({ preventScroll: true }); }, 0);
   }
   function hideOverlay() { overlay.classList.add('hidden'); startEl.classList.add('hidden'); }
   function pause() {
@@ -736,14 +737,16 @@
     } else clearTimeout(awayTimer);
   });
   window.addEventListener('pagehide', () => leaveOnline());
+  window.addEventListener('blur', () => { if (state === 'playing' && mode !== 'online' && !demoMode) pause(); });
 
   // ── loop ──
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    if (pnet) pnet.frame(dt);
     if (G) {
-      const runs = state === 'playing' || (mode === 'online' && state === 'paused');
+      const runs = !demoMode && (state === 'playing' || (mode === 'online' && state === 'paused'));
       if (runs) {
         if (mode === 'online' && net && !net.host) { if (G.phase !== 'over' && G.phase !== 'wait') G.t = Math.min(G.dur, G.t + dt); }
         else step(dt);
@@ -754,7 +757,31 @@
     requestAnimationFrame(frame);
   }
 
+  // ?demo=1..3 — frozen scenes for the store screenshots (fixed seeds, nothing saved):
+  // 1 Solo card (Japan), 2 vs Computer reveal (France), 3 two players, reverse question (Paris)
+  function startDemo(n) {
+    demoMode = true;
+    if (n === 1) {
+      region = 0; soloDir = 0;
+      startLocal('solo', 585);
+      G.qid = 3; G.qn = 4; G.score = 640; G.streak = 3; G.bestStreak = 3; G.correct = 4;
+      nextQuestion(); G.t = 2.4;
+    } else if (n === 2) {
+      startLocal('cpu', 71);
+      G.qid = 3; G.qn = 4; G.pts = [180, 120]; G.wins = [1, 0];
+      nextQuestion(); G.t = 3.1;
+      answer(0, current().right, 3100);
+    } else {
+      startLocal('duo', 61);
+      G.qid = 1; G.qn = 2; G.pts = [90, 90];
+      nextQuestion(); G.t = 4.2;
+      const wrong = [0, 1, 2, 3].find(i => i !== current().right);
+      answer(1, wrong, 4200);
+    }
+    render();
+  }
   setSound(soundOn);
-  openMenu();
+  const demoN = Number(new URLSearchParams(location.search).get('demo'));
+  if (demoN >= 1 && demoN <= 3) startDemo(demoN); else openMenu();
   requestAnimationFrame(t => { last = t; frame(t); });
 })();
