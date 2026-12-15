@@ -533,23 +533,45 @@
     hideOverlay();
     showPlay();
   }
+  // Firebase RTDB deletes null/empty values and stores arrays as numeric-keyed
+  // objects: in relay ans [null, null] vanishes and [x, null] arrives sparse.
+  // Normalize everything received, indices preserved, before touching it.
+  function asArray(v) {
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') {
+      const a = [];
+      Object.keys(v).forEach(k => { const i = Number(k); if (Number.isInteger(i) && i >= 0) a[i] = v[k]; });
+      return a;
+    }
+    return [];
+  }
+  const asPair = (v, d) => { const a = asArray(v); return [a[0] === undefined ? d : a[0], a[1] === undefined ? d : a[1]]; };
+  const numOr = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
   function guestState(s, age) {
     if (!net || !s) return;
     const fresh = !G || G.seed !== s.seed;
     if (fresh) { newMatch(s.seed); net.againMe = false; net.againPeer = false; }
     const newQ = s.qid !== G.qid;
     const myAns = G.ans[1];
-    G.qid = s.qid; G.round = s.round; G.qn = s.qn; G.total = s.total; G.tb = s.tb;
-    G.pts = s.pts; G.wins = s.wins; G.tot = s.tot; G.winner = s.win; G.gain = s.gain; G.mw = s.mw; G.lastRound = s.lr;
-    G.lock = s.lock.slice(); G.pend = s.pend ? { slot: 0 } : null;
-    G.ans = s.ans.map(a => (a ? { i: a[0], ok: !!a[1] } : null));
+    G.qid = numOr(s.qid, G.qid); G.round = numOr(s.round, 1); G.qn = numOr(s.qn, 0);
+    G.total = numOr(s.total, ROUND_Q); G.tb = numOr(s.tb, 0);
+    G.pts = asPair(s.pts, 0).map(v => numOr(v, 0));
+    G.wins = asPair(s.wins, 0).map(v => numOr(v, 0));
+    G.tot = asPair(s.tot, 0).map(v => numOr(v, 0));
+    G.winner = numOr(s.win, -1); G.gain = numOr(s.gain, 0); G.mw = numOr(s.mw, -1); G.lastRound = numOr(s.lr, -1);
+    G.lock = asPair(s.lock, false).map(v => !!v); G.pend = s.pend ? { slot: 0 } : null;
+    const ans = asArray(s.ans);
+    G.ans = [0, 1].map(slot => {
+      const a = asArray(ans[slot]);
+      return a.length && Number.isInteger(a[0]) && a[0] >= 0 && a[0] < 4 ? { i: a[0], ok: !!a[1] } : null;
+    });
     // my answer may still be on its way: keep showing it (it was shown the frame I tapped)
     if (!newQ && myAns && !G.ans[1] && s.ph === 'q') { G.ans[1] = myAns; if (!myAns.ok) G.lock[1] = true; }
     const prevPhase = G.phase;
-    G.phase = s.ph;
-    G.dur = s.dur / 1000;
+    G.phase = typeof s.ph === 'string' ? s.ph : G.phase;
+    G.dur = numOr(s.dur, G.dur * 1000) / 1000;
     if (s.ph === 'q') { if (newQ) G.t = 0; }      // my clock starts when I see the question
-    else G.t = Math.max(0, G.dur - s.left / 1000 + (age || 0) / 1000);   // countdown/reveal: true message age
+    else G.t = Math.max(0, G.dur - numOr(s.left, 0) / 1000 + (age || 0) / 1000);   // countdown/reveal: true message age
     if (s.ph !== prevPhase || newQ) {
       if (s.ph === 'reveal' && G.winner >= 0) { if (G.winner === 1) sfx.right(); else sfx.rival(); }
       if (s.ph === 'q' && prevPhase === 'count') sfx.go();
