@@ -1,32 +1,41 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Capitals Quiz",
-  "description": "Name the capital cities of the world from the country and its flag, or match capitals to countries. Free geography quiz in your browser.",
-  "about": "Capitals Quiz is a geography game laid out on an old explorer's map. For every question a paper card is pinned to the table with the country's flag and name, and four luggage tags hang beside it, each carrying a possible capital. Pick the right one before the time bar runs out.\n\nA round has twelve cards and each one gives you twelve seconds. Correct answers score more the faster you are, and a streak of right answers adds extra points. When you miss, the card tells you the right capital so you learn as you play, and the end screen lists the ones to remember.\n\nYou can flip the question around and see the capital first, then choose which country it belongs to. Play the whole world with over 190 countries, or focus on Europe, Asia, Africa, the Americas or Oceania. Wrong answers usually come from the same continent, so you need to really know your map.",
-  "howToPlay": "Read the country on the card and tap the tag with its capital city, or in the reverse mode tap the country that the capital belongs to. You have twelve seconds per card, and faster answers score more points.",
+  "description": "Name the capitals of the world from the country and its flag, alone or in a race against the computer, a friend or a rival online.",
+  "about": "Capitals Quiz is a geography game about the capital cities of the world. Each card shows a country with its flag and four possible capitals: pick the right one before the time bar runs out. You can also flip the question around, see the capital and choose the country it belongs to. Wrong answers usually come from the same region, so you really need to know your map.\n\nPlay Solo for twelve cards and chase your best score: fast answers earn more points and a streak of right answers adds a bonus. Play the whole world with 155 countries, or focus on Europe, Asia, Africa, the Americas or Oceania. When you miss, the game tells you the right capital, and the end screen lists the ones to remember.\n\nOr race someone on the same questions. Against the computer (Easy, Normal or Hard), with two players on one screen, each with their own answer buttons, or online with a friend using a code or in a quick match. The first right answer takes the points, a wrong answer locks you out for that question, and the best of three short rounds wins the match. All flags are drawn by PewPlay.",
+  "howToPlay": "Read the country and tap its capital, or in the reverse mode tap the country of the capital shown. In Solo you get twelve cards and faster answers score more. In a duel both players see the same question: the first right answer scores up to 100 points, a wrong answer locks you out for that question, and the player with more points wins the round. Win two rounds to win the match.",
   "controls": [
     {
-      "input": "Tap a tag",
+      "input": "Tap / Click",
       "action": "Choose an answer"
     },
     {
-      "input": "1-4 or A-D",
-      "action": "Answer with the keyboard"
+      "input": "1–4 or A–D",
+      "action": "Answer with the keyboard (Solo, vs Computer, Online)"
+    },
+    {
+      "input": "1–4 / 7–0",
+      "action": "Player 1 / Player 2 answers on one keyboard"
     },
     {
       "input": "Enter / Space",
-      "action": "Next card after answering"
+      "action": "Next card after answering (Solo)"
     },
     {
       "input": "Esc / P",
       "action": "Pause"
+    },
+    {
+      "input": "M",
+      "action": "Sound on / off"
     }
   ],
   "tips": [
-    "Distractors come from the same continent, so think about the region.",
     "Many capitals are not the largest city: think Canberra, Ottawa or Ankara.",
-    "Play one region at a time to learn it before trying the whole world.",
-    "Keep a streak going: it is worth up to 100 extra points per card."
+    "Wrong answers come from the same region, so think about the neighbours.",
+    "In a duel, only answer when you are sure: a wrong answer hands the question to your rival.",
+    "Play one region at a time in Solo to learn it before racing a friend.",
+    "Keep a streak going in Solo: it is worth up to 100 extra points per card."
   ],
   "faq": [
     {
@@ -34,12 +43,16 @@
       "answer": "Yes. Capitals Quiz is free and runs in your browser, with no download or account."
     },
     {
-      "question": "How many countries are included?",
-      "answer": "Over 190 countries from every continent. A few countries whose capital is disputed or split between several cities are left out."
+      "question": "Can I play Capitals Quiz online with a friend?",
+      "answer": "Yes. Choose Online, create a match and send the code to a friend, enter a friend's code, or join a quick match with another player. You both get the same questions and the faster right answer scores. There is no chat."
     },
     {
-      "question": "Can I practise one continent?",
-      "answer": "Yes. Choose Europe, Asia, Africa, the Americas or Oceania in the menu before starting a round."
+      "question": "Can two players play on the same device?",
+      "answer": "Yes. In 2 players mode each player has their own answer buttons on the same screen, Player 1 on the left and Player 2 on the right, and both can tap at the same time. On a keyboard Player 1 uses 1–4 and Player 2 uses 7–0."
+    },
+    {
+      "question": "How many countries are included?",
+      "answer": "155 countries from every continent. Countries whose capital is disputed or split, or whose flag carries detailed emblems or writing, are left out."
     }
   ],
   "category": "Educational",
@@ -48,16 +61,17 @@
     "capitals",
     "quiz",
     "flags",
-    "educational"
+    "educational",
+    "multiplayer"
   ],
   "author": "PewPlay",
-  "playMode": "SinglePlayer",
+  "playMode": "Both",
   "orientation": "any",
-  "cover": "cover.jpg",
+  "cover": "cover.png",
   "screenshots": [
-    "screenshots/1.jpg",
-    "screenshots/2.jpg",
-    "screenshots/3.jpg"
+    "screenshots/1.png",
+    "screenshots/2.png",
+    "screenshots/3.png"
   ],
   "added": "2026-12-01",
   "draft": false
