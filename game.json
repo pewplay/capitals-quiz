@@ -3,7 +3,7 @@
   "title": "Capitals Quiz",
   "description": "Name the capitals of the world from the country and its flag, alone or in a race against the computer, a friend or a rival online.",
   "about": "Capitals Quiz is a geography game about the capital cities of the world. Each card shows a country with its flag and four possible capitals: pick the right one before the time bar runs out. You can also flip the question around, see the capital and choose the country it belongs to. Wrong answers usually come from the same region, so you really need to know your map.\n\nPlay Solo for twelve cards and chase your best score: fast answers earn more points and a streak of right answers adds a bonus. Play the whole world with 155 countries, or focus on Europe, Asia, Africa, the Americas or Oceania. When you miss, the game tells you the right capital, and the end screen lists the ones to remember.\n\nOr race someone on the same questions. Against the computer (Easy, Normal or Hard), with two players on one screen, each with their own answer buttons, or online with a friend using a code or in a quick match. The first right answer takes the points, a wrong answer locks you out for that question, and the best of three short rounds wins the match. All flags are drawn by PewPlay.",
-  "howToPlay": "Read the country and tap its capital, or in the reverse mode tap the country of the capital shown. In Solo you get twelve cards and faster answers score more. In a duel both players see the same question: the first right answer scores up to 100 points, a wrong answer locks you out for that question, and the player with more points wins the round. Win two rounds to win the match.",
+  "howToPlay": "Read the country and tap its capital, or in the reverse mode tap the country of the capital shown. In Solo you get twelve cards and faster answers score more. In a duel both players see the same question: the first right answer scores up to 100 points, a wrong answer locks you out for that question, and the player with more points wins the round. Win two rounds to win the match. The mode is top-left, the score big at the top, the red button top-right is fullscreen, and online a small ping sits bottom-left.",
   "controls": [
     {
       "input": "Tap / Click",
@@ -22,12 +22,16 @@
       "action": "Next card after answering (Solo)"
     },
     {
-      "input": "Esc / P",
-      "action": "Pause"
-    },
-    {
       "input": "M",
       "action": "Sound on / off"
+    },
+    {
+      "input": "Red button",
+      "action": "Fullscreen on / off"
+    },
+    {
+      "input": "Esc / P",
+      "action": "Pause (Esc leaves fullscreen first)"
     }
   ],
   "tips": [
@@ -53,6 +57,10 @@
     {
       "question": "How many countries are included?",
       "answer": "155 countries from every continent. Countries whose capital is disputed or split, or whose flag carries detailed emblems or writing, are left out."
+    },
+    {
+      "question": "Can I play Capitals Quiz fullscreen?",
+      "answer": "Yes. Tap the red button at the top right, in the menu or during a game. Press Esc or tap it again to leave fullscreen."
     }
   ],
   "category": "Educational",
