@@ -6,7 +6,7 @@ Name the capitals of the world from the country and its flag, alone or in a race
 
 ## How to play
 
-Read the country and tap its capital, or in the reverse mode tap the country of the capital shown. In Solo you get twelve cards and faster answers score more. In a duel both players see the same question: the first right answer scores up to 100 points, a wrong answer locks you out for that question, and the player with more points wins the round. Win two rounds to win the match.
+Read the country and tap its capital, or in the reverse mode tap the country of the capital shown. In Solo you get twelve cards and faster answers score more. In a duel both players see the same question: the first right answer scores up to 100 points, a wrong answer locks you out for that question, and the player with more points wins the round. Win two rounds to win the match. The mode is top-left, the score big at the top, the red button top-right is fullscreen, and online a small ping sits bottom-left.
 
 | Input | Action |
 |---|---|
@@ -14,7 +14,8 @@ Read the country and tap its capital, or in the reverse mode tap the country of 
 | 1–4 or A–D | Answer with the keyboard (Solo, vs Computer, Online) |
 | 1–4 / 7–0 | Player 1 / Player 2 answers on one keyboard |
 | Enter / Space | Next card after answering (Solo) |
-| Esc / P | Pause |
+| Red button | Fullscreen on / off |
+| Esc / P | Pause (Esc leaves fullscreen first) |
 | M | Sound on / off |
 
 ## Run it locally
